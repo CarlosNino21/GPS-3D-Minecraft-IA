@@ -1,0 +1,7654 @@
+﻿
+========================================
+C:\Users\Carlos A\Downloads\gps-3d-ia-template-1.21.1\src\client\java\com\gps3d\client\GPS3DIAClient.java
+========================================
+
+
+package com.gps3d.client;
+
+
+import com.gps3d.client.graph.GraphBuilder;
+import com.gps3d.client.graph.TerrainGraph;
+import com.gps3d.client.graph.Node;
+import com.gps3d.client.navigation.GPSNavigator;
+
+import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
+import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
+
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.option.KeyBinding;
+import net.minecraft.client.util.InputUtil;
+import net.minecraft.client.world.ClientWorld;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.text.Text;
+
+import org.lwjgl.glfw.GLFW;
+
+
+
+public class GPS3DIAClient implements ClientModInitializer {
+
+    private KeyBinding mapKey;
+
+    private KeyBinding aiKey;
+
+    private final com.gps3d.client.ai.AIAdvisor aiAdvisor =
+        new com.gps3d.client.ai.AIAdvisor();
+private KeyBinding scanKey;
+    private KeyBinding startKey;
+    private KeyBinding goalKey;
+    private KeyBinding clearKey;
+
+    private boolean hudVisible = true;
+    
+    
+    private int graphTicks = 0;
+
+    private static final int GRAPH_INTERVAL = 60;
+
+    private static final int GRAPH_MIN_INTERVAL = 20;
+
+    private final GraphBuilder graphBuilder = new GraphBuilder();
+    private TerrainGraph graph = new TerrainGraph();
+
+    private final GPSNavigator navigator = new GPSNavigator();
+    private final com.gps3d.client.navigation.GlobalNavigationService
+        globalNavigation =
+            com.gps3d.client.navigation.GlobalNavigationService.getInstance();
+
+    private ClientWorld lastWorld;
+    private String warning = "";
+
+    private KeyBinding registerKey(String name, int key) {
+
+        return KeyBindingHelper.registerKeyBinding(
+            new KeyBinding(
+                name,
+                InputUtil.Type.KEYSYM,
+                key,
+                "GPS 3D IA"
+            )
+        );
+    }
+
+    @Override
+    public void onInitializeClient() {
+        com.gps3d.client.worldmap.WorldMapAutoSave.register();
+        com.gps3d.client.worldmap.WorldMapExplorer.register();
+
+    
+
+
+    var globalRenderer =
+    new com.gps3d.client.render.GlobalRouteRenderer();
+
+var routeRenderer =
+        new com.gps3d.client.render.RouteRenderer();
+
+    ClientTickEvents.END_CLIENT_TICK.register(client -> {
+
+        if (client.player != null
+            && client.world != null
+            
+            && client.player.age % 5 == 0) {
+
+            if (globalNavigation.isActive()) {
+
+    globalRenderer.render();
+
+} else {
+
+    routeRenderer.render(navigator);
+}
+        }
+    });
+
+
+        aiKey = registerKey(
+            "Consultar IA",
+            GLFW.GLFW_KEY_F7
+        );
+
+        mapKey = registerKey(
+    "Abrir mapa GPS",
+    GLFW.GLFW_KEY_7
+);
+
+
+
+        scanKey = registerKey(
+            "Mostrar GPS", GLFW.GLFW_KEY_F8
+        );
+
+        startKey = registerKey(
+            "Marcar origen", GLFW.GLFW_KEY_F9
+        );
+
+        goalKey = registerKey(
+            "Marcar destino", GLFW.GLFW_KEY_F10
+        );
+
+        clearKey = registerKey(
+            "Eliminar ruta", GLFW.GLFW_KEY_K
+        );
+
+        ClientTickEvents.END_CLIENT_TICK.register(client -> {
+
+            if (client.player == null || client.world == null) {
+
+                navigator.clear();
+                globalNavigation.stop();
+                graph = new TerrainGraph();
+                
+                warning = "";
+                lastWorld = null;
+
+                com.gps3d.client.navigation.NavigationRequest.clear();
+                
+                graphTicks = 0;
+                return;
+            }
+
+            if (lastWorld != client.world) {
+
+                navigator.clear();
+                globalNavigation.stop();
+                warning = "";
+                graph = new TerrainGraph();
+
+                graphTicks = GRAPH_INTERVAL;
+
+                lastWorld = client.world;
+            }
+
+            com.gps3d.client.ui.GPSKeyControls.resolveConflict(client);
+
+            while (aiKey.wasPressed()) {
+
+                if (client.currentScreen == null) {
+
+                    aiAdvisor.request(
+                        client,
+                        com.gps3d.client.ai.NavigationContext
+                            .capture(client, navigator)
+                    );
+                }
+            }
+
+            while (mapKey.wasPressed()) {
+
+    if (client.currentScreen == null) {
+        client.setScreen(
+            new com.gps3d.client.ui.GPSMapScreen()
+        );
+    }
+}
+
+while (scanKey.wasPressed()) {
+                hudVisible = !hudVisible;
+            }
+
+            while (clearKey.wasPressed()) {
+
+                com.gps3d.client.navigation.NavigationRequest.clear();
+
+                navigator.clear();
+                globalNavigation.stop();
+                warning = "";
+                notifyPlayer(client, "Ruta eliminada");
+            }
+
+            BlockPos pos = graphBuilder.findGround(
+    client.world,
+    client.player.getBlockPos()
+);
+
+if (pos == null ||
+    !client.player.isOnGround() ||
+    !pos.equals(client.player.getBlockPos())) {
+    warning = "Suelo transitable no encontrado";
+    return;
+}
+
+            Node current = new Node(
+                pos.getX(),
+                pos.getY(),
+                pos.getZ()
+            );
+
+            while (startKey.wasPressed()) {
+
+                graph = graphBuilder.build();
+
+                if (graph.containsNode(current)) {
+
+                    globalNavigation.stop();
+                    com.gps3d.client.navigation.NavigationRequest.clear();
+                    navigator.setStart(current);
+                    warning = "";
+
+                    notifyPlayer(client, "Punto A establecido");
+
+                } else {
+
+                    warning = "Origen no transitable";
+                    notifyPlayer(client, warning);
+                }
+            }
+
+            while (goalKey.wasPressed()) {
+
+    graph = graphBuilder.build();
+
+    Node start = navigator.getStart();
+
+if (start != null) {
+    start = current;
+}
+
+    Node target =
+        new com.gps3d.client.navigation.TargetSelector()
+            .selectTarget(graphBuilder);
+
+    if (start == null) {
+
+        warning = "Primero marca el punto A";
+
+    } else if (target == null) {
+
+        warning = "Apunta hacia un bloque valido";
+
+    } else if (start.equals(target)) {
+
+        warning = "Origen y destino son iguales";
+
+    } else if (!graph.containsNode(start)) {
+
+        warning = "Origen fuera del grafo";
+
+    } else if (!graph.containsNode(target)) {
+
+        warning = "Destino fuera del grafo o no transitable";
+
+    } else {
+
+        warning = "";
+        globalNavigation.stop();
+                    com.gps3d.client.navigation.NavigationRequest.clear();
+                    navigator.setStart(current);
+navigator.setGoal(target, graph);
+    }
+
+    notifyPlayer(
+        client,
+        warning.isEmpty()
+            ? navigator.getStatus()
+            : warning
+    );
+}
+
+            if (client.player.isOnGround()) {
+    navigator.updateProgress(current);
+}
+
+boolean navigationPending =
+    com.gps3d.client.navigation.NavigationRequest.hasPending();
+
+boolean navigationActive =
+    globalNavigation.isActive()
+    || (navigator.getGoal() != null
+        && !navigator.getStatus().equals("Destino alcanzado"));
+
+if (
+    (navigationPending ||
+        (navigationActive &&
+            (++graphTicks >= GRAPH_INTERVAL ||
+             (graphTicks >= GRAPH_MIN_INTERVAL &&
+              !graph.containsNode(current)))))) {
+
+    graphTicks = 0;
+    graph = graphBuilder.build();
+
+    if (client.player.isOnGround()
+        && navigator.getGoal() != null
+        && !navigator.getStatus().equals("Destino alcanzado")) {
+
+        navigator.recalculate(current, graph);
+    }
+}
+
+            {
+    if (com.gps3d.client.navigation.NavigationRequest.hasPending()) {
+        navigator.clear();
+    }
+
+    globalNavigation.tick(client, current, graph);
+}
+
+        });
+
+        registerModernHud();
+
+        System.out.println("[GPS3D] Navegacion inicializada");
+    }
+
+    private String formatNode(Node node) {
+
+        if (node == null) {
+            return "Sin establecer";
+        }
+
+        return node.x() + ", "
+            + node.y() + ", "
+            + node.z();
+    }
+
+    private void notifyPlayer(
+        MinecraftClient client,
+        String message
+    ) {
+
+        if (client.player != null) {
+
+            client.player.sendMessage(
+                Text.literal("[GPS3D] " + message),
+                false
+            );
+        }
+    }
+
+    private void registerModernHud() {
+
+        var modernHud =
+            new com.gps3d.client.ui.GPSHudRenderer();
+
+        var detector =
+            new com.gps3d.client.safety.ThreatSnapshot();
+
+        net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback
+            .EVENT.register((context, tickCounter) -> {
+
+                if (!hudVisible) return;
+
+                var client =
+                    net.minecraft.client.MinecraftClient.getInstance();
+
+                if (client.player == null ||
+                    client.world == null ||
+                    client.options.hudHidden ||
+                    client.currentScreen != null) {
+                    return;
+                }
+
+                detector.update();
+                var data =
+                    com.gps3d.client.ui.GPSHudData.capture(
+                        detector.getThreatCount(),
+                        detector.getRiskLevel(), navigator
+                    );
+
+                modernHud.render(context, data);
+            });
+    }
+}
+
+
+========================================
+C:\Users\Carlos A\Downloads\gps-3d-ia-template-1.21.1\src\client\java\com\gps3d\client\ai\AIAdvisor.java
+========================================
+
+package com.gps3d.client.ai;
+
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.text.Text;
+
+public class AIAdvisor {
+
+    private final OllamaClient ollama =
+        new OllamaClient();
+
+    private boolean busy = false;
+
+    private long lastRequest = 0;
+
+    private static final long COOLDOWN =
+        30000000000L;
+
+    public void request(
+        MinecraftClient client,
+        NavigationContext context
+    ) {
+
+        if (client.player == null ||
+            client.world == null ||
+            context == null) {
+            return;
+        }
+
+        if (busy) {
+
+            notify(client,
+                "Analisis IA en proceso.");
+
+            return;
+        }
+
+        long now = System.nanoTime();
+
+        if (lastRequest != 0 &&
+            now - lastRequest < COOLDOWN) {
+
+            notify(client,
+                "Espera antes de otra consulta.");
+
+            return;
+        }
+
+        busy = true;
+        lastRequest = now;
+
+        var requestWorld = client.world;
+        var requestPlayer = client.player;
+
+        notify(client,
+            "Analizando navegacion...");
+
+        ollama.ask(context.toPrompt())
+            .whenComplete((response, error) -> {
+
+                client.execute(() -> {
+
+                    busy = false;
+
+                    if (client.world != requestWorld ||
+                        client.player != requestPlayer) {
+
+                        return;
+                    }
+
+                    if (error != null) {
+
+                        notify(client,
+                            "IA no disponible. " +
+                            context.fallback());
+
+                        return;
+                    }
+
+                    String advice =
+                        RecommendationFilter.clean(
+                            response,
+                            context.fallback()
+                        );
+
+                    notify(client,
+                        "Recomendacion: " + advice);
+                });
+            });
+    }
+
+    private void notify(
+        MinecraftClient client,
+        String message
+    ) {
+
+        if (client.player != null) {
+
+            client.player.sendMessage(
+                Text.literal(
+                    "[GPS3D IA] " + message
+                ),
+                false
+            );
+        }
+    }
+}
+
+========================================
+C:\Users\Carlos A\Downloads\gps-3d-ia-template-1.21.1\src\client\java\com\gps3d\client\ai\NavigationContext.java
+========================================
+
+package com.gps3d.client.ai;
+
+import com.gps3d.client.navigation.GlobalNavigationService;
+import com.gps3d.client.navigation.GPSNavigator;
+import com.gps3d.client.safety.ThreatDetector;
+
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.util.math.BlockPos;
+
+public record NavigationContext(
+    BlockPos position,
+    BlockPos destination,
+    int threats,
+    String status
+) {
+
+    public static NavigationContext capture(
+        MinecraftClient client,
+        GPSNavigator legacy
+    ) {
+
+        if (client.player == null ||
+            client.world == null) {
+            return null;
+        }
+
+        var navigation =
+            GlobalNavigationService.getInstance();
+
+        var detector = new ThreatDetector();
+
+        int threats = detector.scan().size();
+
+        BlockPos destination =
+            navigation.getDisplayDestination();
+
+        String status = navigation.getStatus();
+
+        if (!navigation.isActive() &&
+            legacy.getGoal() != null) {
+
+            var goal = legacy.getGoal();
+
+            destination = new BlockPos(
+                goal.x(),
+                goal.y(),
+                goal.z()
+            );
+
+            status = legacy.getStatus();
+        }
+
+        return new NavigationContext(
+            client.player.getBlockPos(),
+            destination,
+            threats,
+            status
+        );
+    }
+
+    public String toPrompt() {
+
+        return """
+            Eres un asistente GPS de Minecraft.
+            Responde en espanol.
+            Maximo 15 palabras.
+            Una instruccion concreta.
+            Sin saludos ni frases motivacionales.
+            No inventes rutas ni enemigos.
+
+            Posicion: %s
+            Destino: %s
+            Enemigos hostiles cercanos: %d
+            Estado GPS: %s
+
+            Recomienda una accion prudente.
+            """.formatted(
+                position.toShortString(),
+                destination == null
+                    ? "Sin destino"
+                    : destination.toShortString(),
+                threats,
+                status
+            );
+    }
+
+    public String fallback() {
+
+        if (threats > 0) {
+            return "Hay enemigos cerca. Avanza con precaucion.";
+        }
+
+        if (destination == null) {
+            return "Selecciona un destino en el mapa GPS.";
+        }
+
+        return "Sigue la ruta calculada y observa el terreno.";
+    }
+}
+
+========================================
+C:\Users\Carlos A\Downloads\gps-3d-ia-template-1.21.1\src\client\java\com\gps3d\client\ai\OllamaClient.java
+========================================
+
+package com.gps3d.client.ai;
+
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+
+import java.time.Duration;
+import java.util.concurrent.CompletableFuture;
+
+public class OllamaClient {
+
+    private static final String MODEL =
+        "qwen2.5:0.5b";
+
+    private static final String ENDPOINT =
+        "http://127.0.0.1:11434/api/generate";
+
+    private final HttpClient client =
+        HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(3))
+            .build();
+
+    public CompletableFuture<String> ask(String prompt) {
+
+        JsonObject body = new JsonObject();
+
+        body.addProperty("model", MODEL);
+        body.addProperty("prompt", prompt);
+        body.addProperty("stream", false);
+        body.addProperty("keep_alive", "0");
+
+        JsonObject options = new JsonObject();
+
+        options.addProperty("temperature", 0.1);
+        options.addProperty("num_ctx", 512);
+        options.addProperty("num_predict", 32);
+        options.addProperty("num_thread", 2);
+
+        body.add("options", options);
+
+        HttpRequest request =
+            HttpRequest.newBuilder()
+                .uri(URI.create(ENDPOINT))
+                .timeout(Duration.ofSeconds(90))
+                .header(
+                    "Content-Type",
+                    "application/json"
+                )
+                .POST(
+                    HttpRequest.BodyPublishers
+                        .ofString(body.toString())
+                )
+                .build();
+
+        return client.sendAsync(
+            request,
+            HttpResponse.BodyHandlers.ofString()
+        ).thenApply(response -> {
+
+            if (response.statusCode() != 200) {
+                throw new IllegalStateException(
+                    "Ollama HTTP " +
+                    response.statusCode()
+                );
+            }
+
+            JsonObject json =
+                JsonParser.parseString(
+                    response.body()
+                ).getAsJsonObject();
+
+            if (!json.has("response")) {
+                throw new IllegalStateException(
+                    "Respuesta invalida"
+                );
+            }
+
+            return json.get("response")
+                .getAsString()
+                .strip();
+        });
+    }
+}
+
+========================================
+C:\Users\Carlos A\Downloads\gps-3d-ia-template-1.21.1\src\client\java\com\gps3d\client\ai\RecommendationFilter.java
+========================================
+
+package com.gps3d.client.ai;
+
+public class RecommendationFilter {
+
+    public static String clean(
+        String response,
+        String fallback
+    ) {
+
+        if (response == null ||
+            response.isBlank()) {
+
+            return fallback;
+        }
+
+        String clean = response
+            .replaceAll("\\s+", " ")
+            .strip();
+
+        String[] words = clean.split(" ");
+
+        if (words.length > 20 ||
+            clean.length() > 160) {
+
+            return fallback;
+        }
+
+        return clean;
+    }
+}
+
+========================================
+C:\Users\Carlos A\Downloads\gps-3d-ia-template-1.21.1\src\client\java\com\gps3d\client\graph\Edge.java
+========================================
+
+
+package com.gps3d.client.graph;
+
+public record Edge(
+    Node from,
+    Node to,
+    double cost
+) {
+
+    public Edge {
+        if (!Double.isFinite(cost) || cost < 0) {
+            throw new IllegalArgumentException(
+                "Costo invalido"
+            );
+        }
+    }
+}
+
+
+========================================
+C:\Users\Carlos A\Downloads\gps-3d-ia-template-1.21.1\src\client\java\com\gps3d\client\graph\GraphBuilder.java
+========================================
+
+
+package com.gps3d.client.graph;
+
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.world.ClientWorld;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.block.Blocks;
+
+import java.util.HashSet;
+import java.util.Set;
+
+public class GraphBuilder {
+
+    private static final int RADIUS = 32;
+    private static final int VERTICAL_RADIUS = 16;
+
+    public TerrainGraph build() {
+
+        TerrainGraph graph = new TerrainGraph();
+
+        MinecraftClient client =
+            MinecraftClient.getInstance();
+
+        if (client.player == null || client.world == null) {
+            return graph;
+        }
+
+        ClientWorld world = client.world;
+        BlockPos center = findGround(
+    world,
+    client.player.getBlockPos()
+);
+
+if (center == null) {
+    return graph;
+}
+
+        var threatDetector =
+    new com.gps3d.client.safety.ThreatDetector();
+
+var riskEvaluator =
+    new com.gps3d.client.safety.RiskEvaluator();
+
+var threats = threatDetector.scan();
+
+Set<Node> nodes = new HashSet<>();
+
+        for (int x = -RADIUS; x <= RADIUS; x++) {
+            for (int z = -RADIUS; z <= RADIUS; z++) {
+                for (int y = -VERTICAL_RADIUS;
+                     y <= VERTICAL_RADIUS; y++) {
+
+                    BlockPos pos = center.add(x, y, z);
+
+                    if (isWalkable(world, pos)) {
+
+                        Node node = new Node(
+                            pos.getX(),
+                            pos.getY(),
+                            pos.getZ()
+                        );
+
+                        nodes.add(node);
+                        graph.addNode(node);
+                    }
+                }
+            }
+        }
+
+        int[][] directions = {
+            {1, 0},
+            {-1, 0},
+            {0, 1},
+            {0, -1}
+        };
+
+        var riskMap = new java.util.HashMap<Node, Double>();
+
+for (Node node : nodes) {
+    riskMap.put(
+        node,
+        riskEvaluator.calculateRisk(node, threats)
+    );
+}
+
+for (Node node : nodes) {
+
+            for (int[] dir : directions) {
+
+                for (int dy = -1; dy <= 1; dy++) {
+
+                    Node neighbor = new Node(
+                        node.x() + dir[0],
+                        node.y() + dy,
+                        node.z() + dir[1]
+                    );
+
+                    if (nodes.contains(neighbor)) {
+
+                        BlockPos clearance = dy > 0
+                            ? new BlockPos(
+                                node.x(), node.y() + 2, node.z())
+                            : new BlockPos(
+                                neighbor.x(), neighbor.y() + 2,
+                                neighbor.z());
+
+                        if (dy != 0 &&
+                            !world.getBlockState(clearance)
+                                .isAir()) {
+                            continue;
+                        }
+
+                        double cost =
+                            node.distanceTo(neighbor);
+
+                        if (dy > 0) {
+                            cost += 0.5;
+                        }
+
+                        cost += riskMap.getOrDefault(neighbor, 0.0);
+
+                        graph.addEdge(
+                            node,
+                            neighbor,
+                            cost
+                        );
+                    }
+                }
+            }
+        }
+
+        return graph;
+    }
+
+    
+private boolean isWalkable(
+    ClientWorld world,
+    BlockPos pos
+) {
+
+    if (!world.getChunkManager().isChunkLoaded(
+            pos.getX() >> 4,
+            pos.getZ() >> 4)) {
+        return false;
+    }
+
+    if (pos.getY() <= world.getBottomY() ||
+    pos.getY() + 1 >= world.getTopY()) {
+
+    return false;
+}
+
+BlockPos head = pos.up();
+    BlockPos ground = pos.down();
+
+    boolean feetFree = world.getBlockState(pos)
+        .getCollisionShape(world, pos)
+        .isEmpty();
+
+    boolean headFree = world.getBlockState(head)
+        .getCollisionShape(world, head)
+        .isEmpty();
+
+    boolean solidGround = world.getBlockState(ground)
+        .isSolidBlock(world, ground);
+
+    boolean dry = world.getFluidState(pos).isEmpty()
+        && world.getFluidState(head).isEmpty();
+
+    boolean dangerous =
+        isDangerous(world, pos)
+        || isDangerous(world, head)
+        || isDangerous(world, ground);
+
+    return feetFree
+        && headFree
+        && solidGround
+        && dry
+        && !dangerous;
+}
+
+private boolean isDangerous(
+    ClientWorld world,
+    BlockPos pos
+) {
+
+    var state = world.getBlockState(pos);
+
+    return state.isOf(Blocks.LAVA)
+        || state.isOf(Blocks.MAGMA_BLOCK)
+        || state.isOf(Blocks.CACTUS)
+        || state.isOf(Blocks.FIRE)
+        || state.isOf(Blocks.SOUL_FIRE)
+        || state.isOf(Blocks.SWEET_BERRY_BUSH)
+        || state.isOf(Blocks.POWDER_SNOW)
+        || state.isOf(Blocks.WITHER_ROSE);
+}
+
+public BlockPos findGround(
+    ClientWorld world,
+    BlockPos position
+) {
+    for (int i = 0; i <= 64; i++) {
+
+        BlockPos candidate = position.down(i);
+
+        if (isWalkable(world, candidate)) {
+            return candidate;
+        }
+    }
+
+    return null;
+}
+
+
+
+}
+
+
+========================================
+C:\Users\Carlos A\Downloads\gps-3d-ia-template-1.21.1\src\client\java\com\gps3d\client\graph\Node.java
+========================================
+
+
+package com.gps3d.client.graph;
+
+public record Node(int x, int y, int z) {
+
+    public double distanceTo(Node other) {
+
+        double dx = (double) x - other.x();
+        double dy = (double) y - other.y();
+        double dz = (double) z - other.z();
+
+        return Math.sqrt(
+            dx * dx + dy * dy + dz * dz
+        );
+    }
+}
+
+
+========================================
+C:\Users\Carlos A\Downloads\gps-3d-ia-template-1.21.1\src\client\java\com\gps3d\client\graph\TerrainGraph.java
+========================================
+
+
+package com.gps3d.client.graph;
+
+import java.util.*;
+
+public class TerrainGraph {
+
+    private final Map<Node, List<Edge>> graph =
+        new HashMap<>();
+
+    public void addNode(Node node) {
+        graph.putIfAbsent(node, new ArrayList<>());
+    }
+
+    public void addEdge(Node from, Node to, double cost) {
+
+        addNode(from);
+        addNode(to);
+
+        graph.get(from).add(
+            new Edge(from, to, cost)
+        );
+    }
+
+    public List<Edge> getNeighbors(Node node) {
+        return List.copyOf(
+            graph.getOrDefault(node, List.of())
+        );
+    }
+
+    public int getNodeCount() {
+        return graph.size();
+    }
+
+    public int getEdgeCount() {
+        return graph.values()
+            .stream()
+            .mapToInt(List::size)
+            .sum();
+    }
+
+    public void clear() {
+        graph.clear();
+    }
+
+    public boolean containsNode(Node node) {
+    return graph.containsKey(node);
+}
+}
+
+
+========================================
+C:\Users\Carlos A\Downloads\gps-3d-ia-template-1.21.1\src\client\java\com\gps3d\client\map\HeightMode.java
+========================================
+
+
+package com.gps3d.client.map;
+
+public enum HeightMode {
+
+    AUTOMATIC,
+    MANUAL,
+    SURFACE,
+    PROVISIONAL
+
+}
+
+
+========================================
+C:\Users\Carlos A\Downloads\gps-3d-ia-template-1.21.1\src\client\java\com\gps3d\client\map\MapSelection.java
+========================================
+
+
+package com.gps3d.client.map;
+
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.world.ClientWorld;
+import net.minecraft.util.math.BlockPos;
+
+public class MapSelection {
+
+    public enum SelectionMode {
+        ORIGIN,
+        DESTINATION
+    }
+
+    private static final MapSelection INSTANCE =
+        new MapSelection();
+
+    private ClientWorld activeWorld;
+
+    private BlockPos origin;
+    private BlockPos destination;
+
+    private HeightMode originHeightMode =
+        HeightMode.AUTOMATIC;
+
+    private HeightMode destinationHeightMode =
+        HeightMode.MANUAL;
+
+    private boolean automaticOrigin = true;
+
+    private SelectionMode mode =
+        SelectionMode.DESTINATION;
+
+    public static MapSelection getInstance() {
+        return INSTANCE;
+    }
+
+    private void checkWorld() {
+
+        ClientWorld world =
+            MinecraftClient.getInstance().world;
+
+        if (activeWorld != world) {
+
+            activeWorld = world;
+
+            origin = null;
+            destination = null;
+
+            automaticOrigin = true;
+
+            originHeightMode =
+                HeightMode.AUTOMATIC;
+
+            destinationHeightMode =
+                HeightMode.MANUAL;
+
+            mode = SelectionMode.DESTINATION;
+        }
+    }
+
+    public void updatePlayerOrigin() {
+
+        checkWorld();
+
+        MinecraftClient client =
+            MinecraftClient.getInstance();
+
+        if (automaticOrigin &&
+            client.player != null) {
+
+            origin = client.player.getBlockPos();
+
+            originHeightMode =
+                HeightMode.AUTOMATIC;
+        }
+    }
+
+    public void setOrigin(int x, int y, int z) {
+
+        setOrigin(x, y, z, HeightMode.MANUAL);
+    }
+
+    public void setOrigin(
+        int x, int y, int z,
+        HeightMode heightMode
+    ) {
+
+        checkWorld();
+
+        origin = new BlockPos(x, y, z);
+
+        originHeightMode = heightMode;
+
+        automaticOrigin = false;
+    }
+
+    public void setDestination(
+        int x, int y, int z
+    ) {
+
+        setDestination(
+            x, y, z, HeightMode.MANUAL
+        );
+    }
+
+    public void setDestination(
+        int x, int y, int z,
+        HeightMode heightMode
+    ) {
+
+        checkWorld();
+
+        destination = new BlockPos(x, y, z);
+
+        destinationHeightMode = heightMode;
+    }
+
+    public void select(int x, int y, int z) {
+
+        select(x, y, z, HeightMode.MANUAL);
+    }
+
+    public void select(
+        int x, int y, int z,
+        HeightMode heightMode
+    ) {
+
+        checkWorld();
+
+        if (mode == SelectionMode.ORIGIN) {
+
+            setOrigin(x, y, z, heightMode);
+
+            mode = SelectionMode.DESTINATION;
+
+        } else {
+
+            setDestination(x, y, z, heightMode);
+        }
+    }
+
+    public BlockPos getOrigin() {
+
+        updatePlayerOrigin();
+
+        return origin;
+    }
+
+    public BlockPos getDestination() {
+
+        checkWorld();
+
+        return destination;
+    }
+
+    public HeightMode getOriginHeightMode() {
+
+        checkWorld();
+
+        return originHeightMode;
+    }
+
+    public HeightMode getDestinationHeightMode() {
+
+        checkWorld();
+
+        return destinationHeightMode;
+    }
+
+    public void setMode(SelectionMode mode) {
+
+        checkWorld();
+
+        this.mode = mode;
+    }
+
+    public SelectionMode getMode() {
+
+        checkWorld();
+
+        return mode;
+    }
+
+    public void useCurrentPosition() {
+
+        checkWorld();
+
+        automaticOrigin = true;
+
+        originHeightMode =
+            HeightMode.AUTOMATIC;
+
+        updatePlayerOrigin();
+    }
+
+    public boolean isAutomaticOrigin() {
+
+        checkWorld();
+
+        return automaticOrigin;
+    }
+
+    public boolean isReady() {
+
+        return getOrigin() != null
+            && getDestination() != null;
+    }
+
+    public double getDirectDistance() {
+
+        if (!isReady()) return 0;
+
+        double dx = (double) destination.getX()
+            - origin.getX();
+
+        double dy = (double) destination.getY()
+            - origin.getY();
+
+        double dz = (double) destination.getZ()
+            - origin.getZ();
+
+        return Math.sqrt(
+            dx * dx + dy * dy + dz * dz
+        );
+    }
+
+    public void clearDestination() {
+
+        checkWorld();
+
+        destination = null;
+
+        destinationHeightMode =
+            HeightMode.MANUAL;
+    }
+}
+
+
+========================================
+C:\Users\Carlos A\Downloads\gps-3d-ia-template-1.21.1\src\client\java\com\gps3d\client\mixin\ExampleClientMixin.java
+========================================
+
+package com.gps3d.client.mixin;
+
+import net.minecraft.client.MinecraftClient;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+
+@Mixin(MinecraftClient.class)
+public class ExampleClientMixin {
+	@Inject(at = @At("HEAD"), method = "run")
+	private void init(CallbackInfo info) {
+		// This code is injected into the start of MinecraftClient.run()V
+	}
+}
+
+========================================
+C:\Users\Carlos A\Downloads\gps-3d-ia-template-1.21.1\src\client\java\com\gps3d\client\navigation\DynamicRouteController.java
+========================================
+
+
+package com.gps3d.client.navigation;
+
+import com.gps3d.client.graph.Node;
+import com.gps3d.client.graph.TerrainGraph;
+import net.minecraft.util.math.BlockPos;
+
+import java.util.List;
+
+public class DynamicRouteController {
+
+    private final GlobalRoutePlanner global =
+        new GlobalRoutePlanner();
+
+    private final IncrementalRegionalAStar regional =
+        new IncrementalRegionalAStar();
+
+    private final SegmentNavigator segments =
+        new SegmentNavigator();
+
+    private final LocalSegmentPlanner local =
+        new LocalSegmentPlanner();
+
+    private Node localTarget;
+
+    private List<Node> localPath = List.of();
+
+    private String status = "Esperando destino";
+
+    private int failedAttempts = 0;
+
+    private long retryAfter = 0;
+
+    private BlockPos lastRegionalOrigin;
+
+    private int repeatedRegionalPlans = 0;
+
+    private static final long RETRY_DELAY =
+        3000000000L;
+
+    private boolean destinationConfirmed = true;
+
+    public void setDestinationConfirmed(boolean confirmed) {
+        destinationConfirmed = confirmed;
+    }
+
+    public void reviseDestination(
+        BlockPos current,
+        BlockPos destination,
+        boolean confirmed
+    ) {
+
+        destinationConfirmed = confirmed;
+
+        if (!global.isActive() ||
+            current == null ||
+            destination == null) {
+
+            return;
+        }
+
+        if (!destination.equals(global.getDestination())) {
+
+            global.updateDestination(destination);
+
+            retryAfter = 0;
+            lastRegionalOrigin = null;
+            repeatedRegionalPlans = 0;
+
+            regional.cancel();
+            segments.stop();
+
+            planRegional(current);
+
+            status = "Altura actualizada. Recalculando";
+        }
+    }
+
+    public void start(
+        BlockPos origin,
+        BlockPos destination
+    ) {
+
+        stop();
+
+        if (origin == null || destination == null) {
+            return;
+        }
+
+        global.start(origin, destination);
+
+        planRegional(origin);
+    }
+
+    private BlockPos toBlockPos(Node node) {
+
+        return new BlockPos(
+            node.x(), node.y(), node.z()
+        );
+    }
+
+    private void planRegional(BlockPos current) {
+
+        if (current.equals(lastRegionalOrigin)) {
+
+            repeatedRegionalPlans++;
+
+        } else {
+
+            repeatedRegionalPlans = 0;
+        }
+
+        lastRegionalOrigin = current.toImmutable();
+
+        if (repeatedRegionalPlans >= 3) {
+
+            regional.cancel();
+            segments.stop();
+
+            localTarget = null;
+            localPath = List.of();
+
+            retryAfter =
+                System.nanoTime() + 15000000000L;
+
+            repeatedRegionalPlans = 0;
+
+            status = "Ruta bloqueada. Reintento en 15 s";
+
+            return;
+        }
+
+        regional.start(
+            current,
+            global.getDestination()
+        );
+
+        localTarget = null;
+        localPath = List.of();
+
+        status = "Calculando ruta regional";
+    }
+
+    public void tickPlanning() {
+
+        if (!global.isActive()) return;
+
+        if (regional.isRunning()) {
+
+            regional.tick();
+
+            status = "Calculando ruta: "
+                + regional.getExploredNodes()
+                + " nodos";
+        }
+
+        if (regional.hasResult()) {
+
+            var result = regional.consumeResult();
+
+            segments.loadRoute(result);
+
+            status = result.complete()
+                ? "Ruta regional calculada"
+                : "Ruta regional parcial";
+        }
+    }
+
+    public boolean isPlanning() {
+        return regional.isRunning();
+    }
+
+    public void update(
+        Node current,
+        TerrainGraph graph,
+        boolean recalculate
+    ) {
+
+        if (!global.isActive() ||
+            current == null ||
+            graph == null) {
+            return;
+        }
+
+        BlockPos position = toBlockPos(current);
+
+        if (destinationConfirmed && position.equals(global.getDestination()) && graph.containsNode(current)) {
+
+            localPath = List.of();
+            localTarget = null;
+
+            regional.cancel();
+            global.finish();
+            segments.stop();
+
+            status = "Destino alcanzado";
+
+            return;
+        }
+
+        if (!destinationConfirmed &&
+    position.getX() == global.getDestination().getX() &&
+    position.getZ() == global.getDestination().getZ()) {
+
+    regional.cancel();
+    segments.stop();
+
+    localTarget = null;
+    localPath = List.of();
+
+    status = "Esperando altura transitable";
+
+    return;
+}
+
+if (regional.isRunning()) {
+    return;
+}
+
+        if (localTarget != null &&
+            current.equals(localTarget)) {
+
+            segments.advance(position);
+
+            localTarget = null;
+            localPath = List.of();
+
+            recalculate = true;
+        }
+
+        if (segments.advance(position)) {
+
+            localTarget = null;
+            localPath = List.of();
+            recalculate = true;
+        }
+
+        if (System.nanoTime() < retryAfter) {
+            return;
+        }
+
+        if (!recalculate && localTarget != null) {
+            return;
+        }
+
+        if (!segments.isActive() ||
+            segments.needsNewRoute() ||
+            segments.hasFinished()) {
+
+            planRegional(position);
+
+            return;
+        }
+
+        BlockPos waypoint =
+            segments.getCurrentWaypoint();
+
+        if (waypoint == null ||
+            waypoint.equals(position)) {
+
+            waypoint =
+                global.getNextWaypoint(position);
+        }
+
+        if (waypoint == null) return;
+
+        boolean exact = destinationConfirmed &&
+            waypoint.equals(global.getDestination());
+
+        var result = local.findSegment(
+            graph,
+            current,
+            waypoint,
+            exact
+        );
+
+        if (result.path().isEmpty() ||
+            result.target() == null ||
+            result.target().equals(current)) {
+
+            failedAttempts++;
+
+            retryAfter =
+                System.nanoTime() + RETRY_DELAY;
+
+            localTarget = null;
+            localPath = List.of();
+
+            segments.stop();
+
+            status = "Segmento bloqueado. Esperando alternativa";
+
+            return;
+        }
+
+        failedAttempts = 0;
+
+        retryAfter = 0;
+
+        localTarget = result.target();
+        localPath = result.path();
+
+        status = result.exactTarget()
+            ? "Segmento calculado"
+            : "Ruta alternativa calculada";
+    }
+
+    public boolean isActive() {
+        return global.isActive();
+    }
+
+    public Node getLocalTarget() {
+        return localTarget;
+    }
+
+    public List<Node> getLocalPath() {
+        return List.copyOf(localPath);
+    }
+
+    public List<BlockPos> getRegionalPath() {
+        return segments.getWaypoints();
+    }
+
+    public BlockPos getDestination() {
+        return global.getDestination();
+    }
+
+    public BlockPos getOrigin() {
+        return global.getOrigin();
+    }
+
+    public String getStatus() {
+        return status;
+    }
+
+    public int getFailedAttempts() {
+        return failedAttempts;
+    }
+
+    public double getRemainingDistance(
+        BlockPos current
+    ) {
+        return global.getRemainingDistance(current);
+    }
+
+    public double getProgress(BlockPos current) {
+
+        if (status.equals("Destino alcanzado")) {
+            return 100;
+        }
+
+        return global.getProgress(current);
+    }
+
+    public void stop() {
+
+        retryAfter = 0;
+
+        lastRegionalOrigin = null;
+        repeatedRegionalPlans = 0;
+
+        destinationConfirmed = true;
+
+        regional.cancel();
+        global.stop();
+        segments.stop();
+
+        localTarget = null;
+        localPath = List.of();
+
+        failedAttempts = 0;
+
+        status = "Esperando destino";
+    }
+}
+
+
+========================================
+C:\Users\Carlos A\Downloads\gps-3d-ia-template-1.21.1\src\client\java\com\gps3d\client\navigation\GlobalNavigationService.java
+========================================
+
+package com.gps3d.client.navigation;
+
+import com.gps3d.client.graph.Node;
+import com.gps3d.client.graph.TerrainGraph;
+import com.gps3d.client.map.HeightMode;
+
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.world.ClientWorld;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.text.Text;
+
+public class GlobalNavigationService {
+
+    private static final GlobalNavigationService INSTANCE =
+        new GlobalNavigationService();
+
+    private final DynamicRouteController controller =
+        new DynamicRouteController();
+
+    private final HeightResolver resolver =
+        new HeightResolver();
+
+    private ClientWorld activeWorld;
+
+    private BlockPos pendingOrigin;
+    private BlockPos pendingDestination;
+
+    private HeightMode originMode =
+        HeightMode.MANUAL;
+
+    private HeightMode destinationMode =
+        HeightMode.MANUAL;
+
+    private boolean destinationConfirmed = false;
+
+    private int ticks = 0;
+    private int heightTicks = 0;
+
+    private static final int UPDATE_INTERVAL = 60;
+    private static final int HEIGHT_INTERVAL = 20;
+
+    private String status = "Esperando destino";
+
+    public static GlobalNavigationService getInstance() {
+        return INSTANCE;
+    }
+
+    public void tick(
+        MinecraftClient client,
+        Node current,
+        TerrainGraph graph
+    ) {
+
+        if (client.world != activeWorld) {
+
+            stop();
+
+            activeWorld = client.world;
+        }
+
+        if (client.player == null ||
+            client.world == null ||
+            current == null) {
+
+            return;
+        }
+
+        BlockPos position = new BlockPos(
+            current.x(),
+            current.y(),
+            current.z()
+        );
+
+        var request = NavigationRequest.consume();
+
+        if (request != null) {
+
+            stop();
+
+            pendingOrigin = request.automaticOrigin()
+                ? position
+                : request.origin();
+
+            pendingDestination =
+                request.destination();
+
+            originMode =
+                request.originHeightMode();
+
+            destinationMode =
+                request.destinationHeightMode();
+
+            ticks = UPDATE_INTERVAL;
+            heightTicks = HEIGHT_INTERVAL;
+
+            status = "Solicitud recibida";
+
+            client.player.sendMessage(
+                Text.literal(
+                    "[GPS3D] Navegacion solicitada"
+                ),
+                false
+            );
+        }
+
+        if (++heightTicks >= HEIGHT_INTERVAL) {
+
+            heightTicks = 0;
+
+            if (pendingDestination != null) {
+
+                var result = resolver.resolve(
+                    pendingDestination,
+                    destinationMode
+                );
+
+                pendingDestination = result.position();
+                destinationMode = result.mode();
+                destinationConfirmed = result.confirmed();
+            }
+
+            if (controller.isActive()) {
+
+                var result = resolver.resolve(
+                    controller.getDestination(),
+                    destinationMode
+                );
+
+                destinationMode = result.mode();
+                destinationConfirmed = result.confirmed();
+
+                controller.reviseDestination(
+                    position,
+                    result.position(),
+                    destinationConfirmed
+                );
+            }
+        }
+
+        boolean wasPlanning =
+            controller.isPlanning();
+
+        controller.tickPlanning();
+
+        if (wasPlanning) {
+
+            status = controller.getStatus();
+
+            if (!controller.isPlanning()) {
+                ticks = UPDATE_INTERVAL;
+            }
+        }
+
+        if (controller.isPlanning()) return;
+
+        if (!client.player.isOnGround()) return;
+
+        if (pendingOrigin != null &&
+            pendingDestination != null) {
+
+            var resolvedOrigin = resolver.resolve(
+                pendingOrigin,
+                originMode
+            );
+
+            pendingOrigin = resolvedOrigin.position();
+            originMode = resolvedOrigin.mode();
+
+            if (!resolvedOrigin.confirmed()) {
+
+                status = "Origen pendiente de confirmar";
+
+                return;
+            }
+
+            if (!position.equals(pendingOrigin)) {
+
+                status = "Dirigete al punto A";
+
+                return;
+            }
+
+            controller.start(
+                pendingOrigin,
+                pendingDestination
+            );
+
+            controller.setDestinationConfirmed(
+                destinationConfirmed
+            );
+
+            pendingOrigin = null;
+            pendingDestination = null;
+
+            ticks = UPDATE_INTERVAL;
+
+            status = controller.getStatus();
+        }
+
+        if (!controller.isActive() ||
+            controller.isPlanning()) {
+
+            return;
+        }
+
+        ticks++;
+
+        boolean reachedTarget =
+            current.equals(controller.getLocalTarget());
+
+        boolean reachedDestination =
+            destinationConfirmed &&
+            position.equals(controller.getDestination());
+
+        if (ticks >= UPDATE_INTERVAL ||
+            reachedTarget ||
+            reachedDestination) {
+
+            ticks = 0;
+
+            controller.update(
+                current,
+                graph,
+                true
+            );
+
+            status = controller.getStatus();
+
+            if (!destinationConfirmed &&
+                controller.isActive() &&
+                !controller.isPlanning()) {
+
+                status = "Destino provisional: " + status;
+            }
+        }
+    }
+
+    public BlockPos getDisplayOrigin() {
+        return pendingOrigin != null
+            ? pendingOrigin
+            : controller.getOrigin();
+    }
+
+    public BlockPos getDisplayDestination() {
+        return pendingDestination != null
+            ? pendingDestination
+            : controller.getDestination();
+    }
+
+    public HeightMode getOriginMode() {
+        return originMode;
+    }
+
+    public DynamicRouteController getController() {
+        return controller;
+    }
+
+    public String getStatus() {
+        return status;
+    }
+
+    public HeightMode getDestinationMode() {
+        return destinationMode;
+    }
+
+    public boolean isDestinationConfirmed() {
+        return destinationConfirmed;
+    }
+
+    public boolean isActive() {
+
+        return controller.isActive()
+            || pendingDestination != null;
+    }
+
+    public void stop() {
+
+        controller.stop();
+
+        pendingOrigin = null;
+        pendingDestination = null;
+
+        originMode = HeightMode.MANUAL;
+        destinationMode = HeightMode.MANUAL;
+
+        destinationConfirmed = false;
+
+        ticks = 0;
+        heightTicks = 0;
+
+        status = "Esperando destino";
+    }
+}
+
+========================================
+C:\Users\Carlos A\Downloads\gps-3d-ia-template-1.21.1\src\client\java\com\gps3d\client\navigation\GlobalRoutePlanner.java
+========================================
+
+
+package com.gps3d.client.navigation;
+
+import net.minecraft.util.math.BlockPos;
+
+public class GlobalRoutePlanner {
+
+    private static final int SEGMENT_LENGTH = 24;
+
+    private BlockPos origin;
+    private BlockPos destination;
+
+    private boolean active = false;
+
+    public void start(
+        BlockPos origin,
+        BlockPos destination
+    ) {
+
+        if (origin == null || destination == null) {
+            return;
+        }
+
+        this.origin = origin.toImmutable();
+        this.destination = destination.toImmutable();
+
+        this.active = true;
+    }
+
+    public BlockPos getNextWaypoint(
+        BlockPos current
+    ) {
+
+        if (!active ||
+            current == null ||
+            destination == null) {
+
+            return null;
+        }
+
+        double dx =
+            (double) destination.getX() - current.getX();
+
+        double dz =
+            (double) destination.getZ() - current.getZ();
+
+        double distance = Math.hypot(dx, dz);
+
+        if (distance <= SEGMENT_LENGTH) {
+            return destination;
+        }
+
+        double scale =
+            SEGMENT_LENGTH / distance;
+
+        int x = current.getX() +
+            (int) Math.round(dx * scale);
+
+        int z = current.getZ() +
+            (int) Math.round(dz * scale);
+
+        return new BlockPos(
+            x, current.getY(), z
+        );
+    }
+
+    public double getRemainingDistance(
+        BlockPos current
+    ) {
+
+        if (current == null ||
+            destination == null) {
+
+            return 0;
+        }
+
+        return Math.sqrt(
+            current.getSquaredDistance(destination)
+        );
+    }
+
+    public double getTotalDistance() {
+
+        if (origin == null ||
+            destination == null) {
+
+            return 0;
+        }
+
+        return Math.sqrt(
+            origin.getSquaredDistance(destination)
+        );
+    }
+
+    public double getProgress(
+        BlockPos current
+    ) {
+
+        double total = getTotalDistance();
+
+        if (total == 0) return 0;
+
+        double remaining =
+            getRemainingDistance(current);
+
+        return Math.max(
+            0,
+            Math.min(
+                100,
+                (1 - remaining / total) * 100
+            )
+        );
+    }
+
+    public boolean hasArrived(
+        BlockPos current
+    ) {
+
+        return active &&
+            current != null &&
+            destination != null &&
+            current.getSquaredDistance(destination) <= 1;
+    }
+
+    public BlockPos getOrigin() {
+        return origin;
+    }
+
+    public void updateDestination(BlockPos destination) {
+
+        if (active && destination != null) {
+            this.destination = destination.toImmutable();
+        }
+    }
+
+    public BlockPos getDestination() {
+        return destination;
+    }
+
+    public boolean isActive() {
+        return active;
+    }
+
+    public void finish() {
+        active = false;
+    }
+
+    public void stop() {
+
+        active = false;
+        origin = null;
+        destination = null;
+    }
+}
+
+
+========================================
+C:\Users\Carlos A\Downloads\gps-3d-ia-template-1.21.1\src\client\java\com\gps3d\client\navigation\GlobalTerrainEvaluator.java
+========================================
+
+
+package com.gps3d.client.navigation;
+
+import com.gps3d.client.worldmap.WorldMapCache;
+import net.minecraft.util.math.BlockPos;
+
+public class GlobalTerrainEvaluator {
+
+    private static final double UNKNOWN_COST = 25.0;
+    private static final double UPHILL_COST = 1.5;
+    private static final double DOWNHILL_COST = 0.5;
+    private static final double STEEP_COST = 10.0;
+
+    private final WorldMapCache cache =
+        WorldMapCache.getInstance();
+
+    public boolean isKnown(int x, int z) {
+
+        return cache.getSurfaceY(x, z)
+            != Integer.MIN_VALUE;
+    }
+
+    public BlockPos resolveHeight(BlockPos position) {
+
+        if (position == null) return null;
+
+        int height = cache.getSurfaceY(
+            position.getX(),
+            position.getZ()
+        );
+
+        if (height == Integer.MIN_VALUE) {
+            return null;
+        }
+
+        return new BlockPos(
+            position.getX(),
+            height + 1,
+            position.getZ()
+        );
+    }
+
+    public double calculateCost(
+        BlockPos from,
+        BlockPos to
+    ) {
+
+        if (from == null || to == null) {
+            return Double.POSITIVE_INFINITY;
+        }
+
+        double dx =
+            (double) to.getX() - from.getX();
+
+        double dz =
+            (double) to.getZ() - from.getZ();
+
+        double horizontal = Math.hypot(dx, dz);
+
+        BlockPos realFrom = resolveHeight(from);
+        BlockPos realTo = resolveHeight(to);
+
+        if (realFrom == null || realTo == null) {
+            return horizontal + UNKNOWN_COST;
+        }
+
+        double dy =
+            (double) realTo.getY() - realFrom.getY();
+
+        double cost = Math.hypot(horizontal, dy);
+
+        if (dy > 0) {
+            cost += dy * UPHILL_COST;
+        } else {
+            cost += Math.abs(dy) * DOWNHILL_COST;
+        }
+
+        double slope =
+            Math.abs(dy) / Math.max(1, horizontal);
+
+        if (slope > 1.0) {
+            cost += slope * STEEP_COST;
+        }
+
+        return cost;
+    }
+}
+
+
+========================================
+C:\Users\Carlos A\Downloads\gps-3d-ia-template-1.21.1\src\client\java\com\gps3d\client\navigation\GPSNavigator.java
+========================================
+
+
+package com.gps3d.client.navigation;
+
+import com.gps3d.client.graph.Node;
+import com.gps3d.client.graph.TerrainGraph;
+import com.gps3d.client.pathfinding.AStar3D;
+
+import java.util.List;
+
+public class GPSNavigator {
+
+    private Node start;
+    private Node goal;
+
+    private List<Node> route = List.of();
+
+    private final AStar3D algorithm = new AStar3D();
+
+    private String status = "Esperando origen";
+
+    private int progress = 0;
+
+    public void setStart(Node node) {
+        start = node;
+        goal = null;
+        route = List.of();
+        progress = 0;
+        status = "Origen establecido";
+    }
+
+    public void setGoal(Node node, TerrainGraph graph) {
+
+        if (start == null) {
+            status = "Primero marca el punto A";
+            return;
+        }
+
+        goal = node;
+        progress = 0;
+
+        route = algorithm.findPath(
+            graph, start, goal
+        );
+
+        if (route.isEmpty()) {
+            status = "Ruta no encontrada";
+        } else {
+            status = "Ruta encontrada";
+        }
+    }
+
+    public void updateProgress(Node current) {
+
+        if (current == null || goal == null || status.equals("Destino alcanzado")) {
+            return;
+        }
+
+        int index = route.indexOf(current);
+
+        if (index >= progress) {
+            progress = index;
+        }
+
+        if (current.equals(goal)) {
+            progress = getSteps();
+            status = "Destino alcanzado";
+        } else if (index < 0) {
+            status = "Fuera de ruta";
+        } else {
+            status = "En camino";
+        }
+    }
+
+    public Node getStart() {
+        return start;
+    }
+
+    public Node getGoal() {
+        return goal;
+    }
+
+    public List<Node> getRoute() {
+        return List.copyOf(route);
+    }
+
+    public int getSteps() {
+        return Math.max(0, route.size() - 1);
+    }
+
+    public int getCompletedSteps() {
+        return progress;
+    }
+
+    public int getRemainingSteps() {
+        return Math.max(0, getSteps() - progress);
+    }
+
+    public double getProgressPercent() {
+
+        if (route.isEmpty()) {
+            return 0;
+        }
+
+        if (getSteps() == 0) {
+            return 100;
+        }
+
+        return progress * 100.0 / getSteps();
+    }
+
+    public double getDistance() {
+
+        double distance = 0;
+
+        for (int i = 1; i < route.size(); i++) {
+            distance += route.get(i - 1)
+                .distanceTo(route.get(i));
+        }
+
+        return distance;
+    }
+
+    public double getRemainingDistance() {
+
+        double distance = 0;
+
+        for (int i = progress + 1;
+             i < route.size(); i++) {
+
+            distance += route.get(i - 1)
+                .distanceTo(route.get(i));
+        }
+
+        return distance;
+    }
+
+    public String getStatus() {
+        return status;
+    }
+
+    public void clear() {
+        start = null;
+        goal = null;
+        route = List.of();
+        progress = 0;
+        status = "Esperando origen";
+    }
+
+
+public void recalculate(
+    Node current,
+    TerrainGraph graph
+) {
+
+    if (goal == null || current == null) {
+        return;
+    }
+
+    if (current.equals(goal)) {
+        progress = getSteps();
+        status = "Destino alcanzado";
+        return;
+    }
+
+    if (!graph.containsNode(current)
+        || !graph.containsNode(goal)) {
+
+        route = List.of();
+progress = 0;
+status = "Fuera del alcance";
+        return;
+    }
+
+    List<Node> newRoute = algorithm.findPath(
+        graph, current, goal
+    );
+
+    if (newRoute.isEmpty()) {
+        route = List.of();
+progress = 0;
+status = "Ruta alternativa no encontrada";
+        return;
+    }
+
+    if (newRoute.equals(route.subList(
+    Math.min(progress, route.size()),
+    route.size()
+))) {
+    return;
+}
+
+// Conservar el origen inicial.
+route = newRoute;
+    progress = 0;
+    status = "Ruta recalculada";
+}
+
+}
+
+
+========================================
+C:\Users\Carlos A\Downloads\gps-3d-ia-template-1.21.1\src\client\java\com\gps3d\client\navigation\HeightResolver.java
+========================================
+
+package com.gps3d.client.navigation;
+
+import com.gps3d.client.map.HeightMode;
+import com.gps3d.client.worldmap.WorldMapCache;
+
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.world.ClientWorld;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.world.Heightmap;
+
+public class HeightResolver {
+
+    private final WorldMapCache cache =
+        WorldMapCache.getInstance();
+
+    public record Resolution(
+        BlockPos position,
+        HeightMode mode,
+        boolean confirmed
+    ) {}
+
+    public Resolution resolve(
+        BlockPos position,
+        HeightMode mode
+    ) {
+
+        if (position == null) {
+            return new Resolution(null, mode, false);
+        }
+
+        if (mode == HeightMode.MANUAL ||
+            mode == HeightMode.AUTOMATIC) {
+
+            return new Resolution(
+                position, mode, true
+            );
+        }
+
+        ClientWorld world =
+            MinecraftClient.getInstance().world;
+
+        if (world == null) {
+            return new Resolution(
+                position, mode, false
+            );
+        }
+
+        int x = position.getX();
+        int z = position.getZ();
+
+        boolean loaded = world.getChunkManager()
+            .isChunkLoaded(x >> 4, z >> 4);
+
+        int height = loaded
+            ? world.getTopY(
+                Heightmap.Type.WORLD_SURFACE,
+                x, z
+            ) - 1
+            : cache.getSurfaceY(x, z);
+
+        if (height == Integer.MIN_VALUE ||
+            height < world.getBottomY() ||
+            height + 2 >= world.getTopY()) {
+
+            return new Resolution(
+                position,
+                HeightMode.PROVISIONAL,
+                false
+            );
+        }
+
+        BlockPos resolved =
+            new BlockPos(x, height + 1, z);
+
+        if (!loaded) {
+
+            return new Resolution(
+                resolved,
+                HeightMode.SURFACE,
+                false
+            );
+        }
+
+        BlockPos below = resolved.down();
+        BlockPos above = resolved.up();
+
+        boolean valid =
+            !world.getBlockState(below)
+                .getCollisionShape(world, below)
+                .isEmpty() &&
+
+            world.getBlockState(resolved)
+                .getCollisionShape(world, resolved)
+                .isEmpty() &&
+
+            world.getBlockState(above)
+                .getCollisionShape(world, above)
+                .isEmpty() &&
+
+            world.getFluidState(below).isEmpty() &&
+            world.getFluidState(resolved).isEmpty() &&
+            world.getFluidState(above).isEmpty();
+
+        return new Resolution(
+            resolved,
+            HeightMode.SURFACE,
+            valid
+        );
+    }
+}
+
+========================================
+C:\Users\Carlos A\Downloads\gps-3d-ia-template-1.21.1\src\client\java\com\gps3d\client\navigation\IncrementalRegionalAStar.java
+========================================
+
+
+package com.gps3d.client.navigation;
+
+import net.minecraft.util.math.BlockPos;
+
+import java.util.*;
+
+public class IncrementalRegionalAStar {
+
+    private static final int MAX_EXPANSIONS = 10000;
+    private static final int EXPANSIONS_PER_TICK = 32;
+    private static final long TIME_BUDGET = 2000000L;
+
+    private final RegionalGraph graph =
+        new RegionalGraph();
+
+    private record Entry(
+        RegionalGraph.RegionNode node,
+        double g,
+        double f,
+        long order
+    ) {}
+
+    private final PriorityQueue<Entry> open =
+        new PriorityQueue<>(
+            Comparator.comparingDouble(Entry::f)
+                .thenComparingLong(Entry::order)
+        );
+
+    private final Map<RegionalGraph.RegionNode, Double>
+        costs = new HashMap<>();
+
+    private final Map<
+        RegionalGraph.RegionNode,
+        RegionalGraph.RegionNode
+    > parents = new HashMap<>();
+
+    private BlockPos origin;
+    private BlockPos destination;
+
+    private RegionalGraph.RegionNode goal;
+    private RegionalGraph.RegionNode best;
+
+    private double bestDistance;
+
+    private long sequence;
+    private int explored;
+
+    private boolean running;
+
+    private RegionalAStar.RouteResult result;
+
+    public void start(
+        BlockPos origin,
+        BlockPos destination
+    ) {
+
+        cancel();
+
+        if (origin == null || destination == null) {
+            return;
+        }
+
+        this.origin = origin.toImmutable();
+        this.destination = destination.toImmutable();
+
+        var start = graph.fromBlock(origin);
+
+        goal = graph.fromBlock(destination);
+
+        best = start;
+
+        bestDistance =
+            graph.heuristic(start, goal);
+
+        costs.put(start, 0.0);
+
+        open.add(
+            new Entry(
+                start,
+                0,
+                bestDistance,
+                sequence++
+            )
+        );
+
+        running = true;
+    }
+
+    public void tick() {
+
+        if (!running) return;
+
+        long started = System.nanoTime();
+
+        int processed = 0;
+
+        while (!open.isEmpty()
+            && explored < MAX_EXPANSIONS
+            && processed < EXPANSIONS_PER_TICK
+            && System.nanoTime() - started < TIME_BUDGET) {
+
+            Entry entry = open.poll();
+
+            processed++;
+
+            var current = entry.node();
+
+            double currentCost =
+                costs.getOrDefault(
+                    current,
+                    Double.POSITIVE_INFINITY
+                );
+
+            if (entry.g() > currentCost) {
+                continue;
+            }
+
+            explored++;
+
+            double distance =
+                graph.heuristic(current, goal);
+
+            if (distance < bestDistance) {
+
+                best = current;
+                bestDistance = distance;
+            }
+
+            if (current.equals(goal)) {
+
+                finish(current, true);
+
+                return;
+            }
+
+            for (var edge : graph.getNeighbors(
+                current, origin.getY()
+            )) {
+
+                var neighbor = edge.target();
+
+                double newCost =
+                    currentCost + edge.cost();
+
+                double previous =
+                    costs.getOrDefault(
+                        neighbor,
+                        Double.POSITIVE_INFINITY
+                    );
+
+                if (newCost < previous) {
+
+                    costs.put(neighbor, newCost);
+
+                    parents.put(neighbor, current);
+
+                    double priority =
+                        newCost +
+                        graph.heuristic(neighbor, goal);
+
+                    open.add(
+                        new Entry(
+                            neighbor,
+                            newCost,
+                            priority,
+                            sequence++
+                        )
+                    );
+                }
+            }
+        }
+
+        if (open.isEmpty() ||
+            explored >= MAX_EXPANSIONS) {
+
+            finish(best, false);
+        }
+    }
+
+    private void finish(
+        RegionalGraph.RegionNode end,
+        boolean complete
+    ) {
+
+        LinkedList<RegionalGraph.RegionNode> nodes =
+            new LinkedList<>();
+
+        var current = end;
+
+        while (current != null) {
+
+            nodes.addFirst(current);
+
+            current = parents.get(current);
+        }
+
+        List<BlockPos> route = new ArrayList<>();
+
+        route.add(origin);
+
+        for (int i = 1; i < nodes.size(); i++) {
+
+            route.add(
+                graph.getCenter(
+                    nodes.get(i),
+                    origin.getY()
+                )
+            );
+        }
+
+        if (complete &&
+            !route.get(route.size() - 1)
+                .equals(destination)) {
+
+            route.add(destination);
+        }
+
+        result = new RegionalAStar.RouteResult(
+            List.copyOf(route),
+            complete,
+            explored,
+            costs.getOrDefault(end, 0.0)
+        );
+
+        running = false;
+
+        open.clear();
+        costs.clear();
+        parents.clear();
+    }
+
+    public boolean isRunning() {
+        return running;
+    }
+
+    public boolean hasResult() {
+        return result != null;
+    }
+
+    public RegionalAStar.RouteResult consumeResult() {
+
+        var completed = result;
+
+        result = null;
+
+        return completed;
+    }
+
+    public int getExploredNodes() {
+        return explored;
+    }
+
+    public void cancel() {
+
+        running = false;
+
+        open.clear();
+        costs.clear();
+        parents.clear();
+
+        origin = null;
+        destination = null;
+        goal = null;
+        best = null;
+
+        sequence = 0;
+        explored = 0;
+        bestDistance = 0;
+
+        result = null;
+    }
+}
+
+
+========================================
+C:\Users\Carlos A\Downloads\gps-3d-ia-template-1.21.1\src\client\java\com\gps3d\client\navigation\LocalSegmentPlanner.java
+========================================
+
+package com.gps3d.client.navigation;
+
+import com.gps3d.client.graph.Node;
+import com.gps3d.client.graph.TerrainGraph;
+
+import net.minecraft.util.math.BlockPos;
+
+import java.util.*;
+
+public class LocalSegmentPlanner {
+
+    private static final int MAX_EXPANSIONS = 12000;
+
+    private static final double MIN_PROGRESS = 0.5;
+
+    private record Entry(
+        Node node,
+        double cost,
+        double priority,
+        long order
+    ) {}
+
+    public record SegmentResult(
+        Node target,
+        List<Node> path,
+        double cost,
+        boolean exactTarget
+    ) {}
+
+    private double distance(
+        Node node,
+        Node target,
+        boolean exact
+    ) {
+
+        if (exact) {
+            return node.distanceTo(target);
+        }
+
+        return Math.hypot(
+            (double) node.x() - target.x(),
+            (double) node.z() - target.z()
+        );
+    }
+
+    public SegmentResult findSegment(
+        TerrainGraph graph,
+        Node current,
+        BlockPos waypoint,
+        boolean requireExact
+    ) {
+
+        if (graph == null ||
+            current == null ||
+            waypoint == null ||
+            !graph.containsNode(current)) {
+
+            return emptyResult();
+        }
+
+        Node desired = new Node(
+            waypoint.getX(),
+            waypoint.getY(),
+            waypoint.getZ()
+        );
+
+        PriorityQueue<Entry> open =
+            new PriorityQueue<>(
+                Comparator.comparingDouble(Entry::priority)
+                    .thenComparingLong(Entry::order)
+            );
+
+        Map<Node, Double> costs = new HashMap<>();
+
+        Map<Node, Node> parents = new HashMap<>();
+
+        long order = 0;
+
+        double initialDistance =
+            distance(current, desired, requireExact);
+
+        costs.put(current, 0.0);
+
+        open.add(
+            new Entry(
+                current,
+                0,
+                initialDistance,
+                order++
+            )
+        );
+
+        Node best = null;
+
+        double bestScore =
+            Double.POSITIVE_INFINITY;
+
+        int explored = 0;
+
+        while (!open.isEmpty() &&
+               explored < MAX_EXPANSIONS) {
+
+            Entry entry = open.poll();
+
+            Node node = entry.node();
+
+            double cost = entry.cost();
+
+            if (cost > costs.getOrDefault(
+                node, Double.POSITIVE_INFINITY
+            )) {
+                continue;
+            }
+
+            explored++;
+
+            double remaining =
+                distance(node, desired, requireExact);
+
+            if (node.equals(desired)) {
+
+                return new SegmentResult(
+                    node,
+                    reconstruct(parents, node),
+                    cost,
+                    true
+                );
+            }
+
+            if (!requireExact &&
+                !node.equals(current) &&
+                remaining <= 2.0) {
+
+                return new SegmentResult(
+                    node,
+                    reconstruct(parents, node),
+                    cost,
+                    false
+                );
+            }
+
+            if (!node.equals(current) &&
+                initialDistance - remaining
+                    >= MIN_PROGRESS) {
+
+                double score =
+                    cost + remaining * 4.0;
+
+                if (score < bestScore) {
+
+                    bestScore = score;
+                    best = node;
+                }
+            }
+
+            for (var edge : graph.getNeighbors(node)) {
+
+                Node neighbor = edge.to();
+
+                double newCost =
+                    cost + edge.cost();
+
+                double previous =
+                    costs.getOrDefault(
+                        neighbor,
+                        Double.POSITIVE_INFINITY
+                    );
+
+                if (newCost < previous) {
+
+                    costs.put(neighbor, newCost);
+
+                    parents.put(neighbor, node);
+
+                    double heuristic =
+                        distance(
+                            neighbor,
+                            desired,
+                            requireExact
+                        );
+
+                    open.add(
+                        new Entry(
+                            neighbor,
+                            newCost,
+                            newCost + heuristic,
+                            order++
+                        )
+                    );
+                }
+            }
+        }
+
+        if (best == null) {
+            return emptyResult();
+        }
+
+        return new SegmentResult(
+            best,
+            reconstruct(parents, best),
+            costs.get(best),
+            false
+        );
+    }
+
+    private List<Node> reconstruct(
+        Map<Node, Node> parents,
+        Node target
+    ) {
+
+        LinkedList<Node> path =
+            new LinkedList<>();
+
+        Node current = target;
+
+        while (current != null) {
+
+            path.addFirst(current);
+
+            current = parents.get(current);
+        }
+
+        return List.copyOf(path);
+    }
+
+    private SegmentResult emptyResult() {
+
+        return new SegmentResult(
+            null,
+            List.of(),
+            Double.POSITIVE_INFINITY,
+            false
+        );
+    }
+}
+
+========================================
+C:\Users\Carlos A\Downloads\gps-3d-ia-template-1.21.1\src\client\java\com\gps3d\client\navigation\NavigationRequest.java
+========================================
+
+package com.gps3d.client.navigation;
+
+import com.gps3d.client.map.HeightMode;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.world.ClientWorld;
+
+public class NavigationRequest {
+
+    public record Request(
+        BlockPos origin,
+        BlockPos destination,
+        boolean automaticOrigin,
+        HeightMode originHeightMode,
+        HeightMode destinationHeightMode,
+        ClientWorld world
+    ) {}
+
+    private static Request pending;
+
+    public static boolean submit(
+        BlockPos origin,
+        BlockPos destination,
+        boolean automaticOrigin
+    ) {
+        return submit(
+            origin,
+            destination,
+            automaticOrigin,
+            automaticOrigin
+                ? HeightMode.AUTOMATIC
+                : HeightMode.MANUAL,
+            HeightMode.MANUAL
+        );
+    }
+
+    public static boolean submit(
+        BlockPos origin,
+        BlockPos destination,
+        boolean automaticOrigin,
+        HeightMode originHeightMode,
+        HeightMode destinationHeightMode
+    ) {
+
+        ClientWorld world =
+            MinecraftClient.getInstance().world;
+
+        if (origin == null ||
+            destination == null ||
+            world == null) {
+
+            return false;
+        }
+
+        pending = new Request(
+            origin.toImmutable(),
+            destination.toImmutable(),
+            automaticOrigin,
+            originHeightMode,
+            destinationHeightMode,
+            world
+        );
+
+        return true;
+    }
+
+    public static Request consume() {
+
+        Request request = pending;
+
+        pending = null;
+
+        if (request == null ||
+            request.world() !=
+            MinecraftClient.getInstance().world) {
+
+            return null;
+        }
+
+        return request;
+    }
+
+    public static boolean hasPending() {
+        if (pending != null &&
+    pending.world() != MinecraftClient.getInstance().world) {
+
+    pending = null;
+}
+
+return pending != null;
+    }
+
+    public static void clear() {
+        pending = null;
+    }
+}
+
+========================================
+C:\Users\Carlos A\Downloads\gps-3d-ia-template-1.21.1\src\client\java\com\gps3d\client\navigation\RegionalAStar.java
+========================================
+
+
+package com.gps3d.client.navigation;
+
+import net.minecraft.util.math.BlockPos;
+
+import java.util.*;
+
+public class RegionalAStar {
+
+    private static final int MAX_EXPANSIONS = 10000;
+
+    private final RegionalGraph graph =
+        new RegionalGraph();
+
+    private record Entry(
+        RegionalGraph.RegionNode node,
+        double g,
+        double f,
+        long order
+    ) {}
+
+    public record RouteResult(
+        List<BlockPos> waypoints,
+        boolean complete,
+        int exploredNodes,
+        double cost
+    ) {}
+
+    public RouteResult findRoute(
+        BlockPos origin,
+        BlockPos destination
+    ) {
+
+        if (origin == null || destination == null) {
+
+            return new RouteResult(
+                List.of(), false, 0, 0
+            );
+        }
+
+        var start = graph.fromBlock(origin);
+        var goal = graph.fromBlock(destination);
+
+        PriorityQueue<Entry> open =
+            new PriorityQueue<>(
+                Comparator.comparingDouble(Entry::f)
+                    .thenComparingLong(Entry::order)
+            );
+
+        Map<RegionalGraph.RegionNode, Double> costs =
+            new HashMap<>();
+
+        Map<RegionalGraph.RegionNode,
+            RegionalGraph.RegionNode> parents =
+                new HashMap<>();
+
+        long sequence = 0;
+
+        int explored = 0;
+
+        var best = start;
+
+        double bestDistance =
+            graph.heuristic(start, goal);
+
+        costs.put(start, 0.0);
+
+        open.add(
+            new Entry(
+                start,
+                0,
+                bestDistance,
+                sequence++
+            )
+        );
+
+        while (!open.isEmpty() &&
+               explored < MAX_EXPANSIONS) {
+
+            Entry entry = open.poll();
+
+            var current = entry.node();
+
+            double currentCost =
+                costs.getOrDefault(
+                    current,
+                    Double.POSITIVE_INFINITY
+                );
+
+            if (entry.g() > currentCost) {
+                continue;
+            }
+
+            explored++;
+
+            double distance =
+                graph.heuristic(current, goal);
+
+            if (distance < bestDistance) {
+
+                best = current;
+                bestDistance = distance;
+            }
+
+            if (current.equals(goal)) {
+
+                return new RouteResult(
+                    reconstruct(
+                        parents,
+                        current,
+                        origin,
+                        destination,
+                        true
+                    ),
+                    true,
+                    explored,
+                    currentCost
+                );
+            }
+
+            for (var edge : graph.getNeighbors(
+                current, origin.getY()
+            )) {
+
+                var neighbor = edge.target();
+
+                double newCost =
+                    currentCost + edge.cost();
+
+                double previousCost =
+                    costs.getOrDefault(
+                        neighbor,
+                        Double.POSITIVE_INFINITY
+                    );
+
+                if (newCost < previousCost) {
+
+                    costs.put(neighbor, newCost);
+
+                    parents.put(neighbor, current);
+
+                    double priority =
+                        newCost +
+                        graph.heuristic(
+                            neighbor, goal
+                        );
+
+                    open.add(
+                        new Entry(
+                            neighbor,
+                            newCost,
+                            priority,
+                            sequence++
+                        )
+                    );
+                }
+            }
+        }
+
+        return new RouteResult(
+            reconstruct(
+                parents,
+                best,
+                origin,
+                destination,
+                false
+            ),
+            false,
+            explored,
+            costs.getOrDefault(best, 0.0)
+        );
+    }
+
+    private List<BlockPos> reconstruct(
+        Map<RegionalGraph.RegionNode,
+            RegionalGraph.RegionNode> parents,
+        RegionalGraph.RegionNode end,
+        BlockPos origin,
+        BlockPos destination,
+        boolean complete
+    ) {
+
+        LinkedList<RegionalGraph.RegionNode> nodes =
+            new LinkedList<>();
+
+        var current = end;
+
+        while (current != null) {
+
+            nodes.addFirst(current);
+
+            current = parents.get(current);
+        }
+
+        List<BlockPos> route =
+            new ArrayList<>();
+
+        route.add(origin.toImmutable());
+
+        for (int i = 1; i < nodes.size(); i++) {
+
+            BlockPos waypoint =
+                graph.getCenter(
+                    nodes.get(i),
+                    origin.getY()
+                );
+
+            route.add(waypoint);
+        }
+
+        if (complete &&
+            !route.get(route.size() - 1)
+                .equals(destination)) {
+
+            route.add(destination.toImmutable());
+        }
+
+        return List.copyOf(route);
+    }
+}
+
+
+========================================
+C:\Users\Carlos A\Downloads\gps-3d-ia-template-1.21.1\src\client\java\com\gps3d\client\navigation\RegionalGraph.java
+========================================
+
+
+package com.gps3d.client.navigation;
+
+import net.minecraft.util.math.BlockPos;
+
+import java.util.ArrayList;
+import java.util.List;
+
+public class RegionalGraph {
+
+    public static final int REGION_SIZE = 16;
+
+    private static final int WORLD_LIMIT = 29999984;
+
+    private final GlobalTerrainEvaluator evaluator =
+        new GlobalTerrainEvaluator();
+
+    public record RegionNode(int x, int z) {}
+
+    public record RegionEdge(
+        RegionNode target,
+        double cost,
+        boolean verified
+    ) {}
+
+    public RegionNode fromBlock(BlockPos position) {
+
+        return new RegionNode(
+            Math.floorDiv(
+                position.getX(), REGION_SIZE
+            ),
+            Math.floorDiv(
+                position.getZ(), REGION_SIZE
+            )
+        );
+    }
+
+    public BlockPos getCenter(
+        RegionNode node,
+        int fallbackY
+    ) {
+
+        int x = node.x() * REGION_SIZE
+            + REGION_SIZE / 2;
+
+        int z = node.z() * REGION_SIZE
+            + REGION_SIZE / 2;
+
+        BlockPos position =
+            new BlockPos(x, fallbackY, z);
+
+        BlockPos resolved =
+            evaluator.resolveHeight(position);
+
+        return resolved != null
+            ? resolved
+            : position;
+    }
+
+    public List<RegionEdge> getNeighbors(
+        RegionNode node,
+        int fallbackY
+    ) {
+
+        List<RegionEdge> edges =
+            new ArrayList<>(8);
+
+        BlockPos from =
+            getCenter(node, fallbackY);
+
+        for (int dx = -1; dx <= 1; dx++) {
+
+            for (int dz = -1; dz <= 1; dz++) {
+
+                if (dx == 0 && dz == 0) {
+                    continue;
+                }
+
+                RegionNode neighbor =
+                    new RegionNode(
+                        node.x() + dx,
+                        node.z() + dz
+                    );
+
+                long centerX =
+                    (long) neighbor.x()
+                    * REGION_SIZE + REGION_SIZE / 2;
+
+                long centerZ =
+                    (long) neighbor.z()
+                    * REGION_SIZE + REGION_SIZE / 2;
+
+                if (Math.abs(centerX) >= WORLD_LIMIT ||
+                    Math.abs(centerZ) >= WORLD_LIMIT) {
+
+                    continue;
+                }
+
+                BlockPos to =
+                    getCenter(neighbor, fallbackY);
+
+                double cost = 0;
+
+                boolean known =
+                    evaluator.isKnown(
+                        from.getX(), from.getZ()
+                    );
+
+                BlockPos previous = from;
+
+                // Muestreo intermedio del relieve.
+                for (int i = 1; i <= 4; i++) {
+
+                    double t = i / 4.0;
+
+                    int x = (int) Math.round(
+                        from.getX() +
+                        (to.getX() - from.getX()) * t
+                    );
+
+                    int z = (int) Math.round(
+                        from.getZ() +
+                        (to.getZ() - from.getZ()) * t
+                    );
+
+                    BlockPos sample =
+                        new BlockPos(x, fallbackY, z);
+
+                    if (!evaluator.isKnown(x, z)) {
+                        known = false;
+                    }
+
+                    cost += evaluator.calculateCost(
+                        previous, sample
+                    );
+
+                    previous = sample;
+                }
+
+                if (Double.isFinite(cost)) {
+
+                    edges.add(
+                        new RegionEdge(
+                            neighbor,
+                            cost,
+                            false
+                        )
+                    );
+                }
+            }
+        }
+
+        return edges;
+    }
+
+    public double heuristic(
+        RegionNode from,
+        RegionNode to
+    ) {
+
+        double dx =
+            (double) to.x() - from.x();
+
+        double dz =
+            (double) to.z() - from.z();
+
+        return Math.hypot(dx, dz)
+            * REGION_SIZE;
+    }
+}
+
+
+========================================
+C:\Users\Carlos A\Downloads\gps-3d-ia-template-1.21.1\src\client\java\com\gps3d\client\navigation\SegmentNavigator.java
+========================================
+
+
+package com.gps3d.client.navigation;
+
+import net.minecraft.util.math.BlockPos;
+
+import java.util.List;
+
+public class SegmentNavigator {
+
+    private List<BlockPos> waypoints = List.of();
+
+    private int currentIndex = 0;
+
+    private boolean completeRoute = false;
+    private boolean active = false;
+
+    public void loadRoute(
+        RegionalAStar.RouteResult result
+    ) {
+
+        stop();
+
+        if (result == null ||
+            result.waypoints().isEmpty()) {
+
+            return;
+        }
+
+        waypoints = List.copyOf(
+            result.waypoints()
+        );
+
+        completeRoute = result.complete();
+
+        currentIndex = waypoints.size() > 1
+            ? 1 : 0;
+
+        active = true;
+    }
+
+    public BlockPos getCurrentWaypoint() {
+
+        if (!active ||
+            currentIndex >= waypoints.size()) {
+
+            return null;
+        }
+
+        return waypoints.get(currentIndex);
+    }
+
+    public boolean advance(BlockPos current) {
+
+        if (current == null) return false;
+
+        boolean advanced = false;
+
+        while (true) {
+
+            BlockPos target = getCurrentWaypoint();
+
+            if (target == null) break;
+
+            boolean finalWaypoint =
+                currentIndex == waypoints.size() - 1
+                && completeRoute;
+
+            if (finalWaypoint) {
+
+                if (!current.equals(target)) break;
+
+            } else {
+
+                double horizontal = Math.hypot(
+                    (double) current.getX() - target.getX(),
+                    (double) current.getZ() - target.getZ()
+                );
+
+                if (horizontal > 2.0) break;
+            }
+
+            currentIndex++;
+            advanced = true;
+        }
+
+        return advanced;
+    }
+
+    public boolean needsNewRoute() {
+
+        return active &&
+            !completeRoute &&
+            currentIndex >= waypoints.size();
+    }
+
+    public boolean hasFinished() {
+
+        return active &&
+            completeRoute &&
+            currentIndex >= waypoints.size();
+    }
+
+    public int getTotalSegments() {
+
+        return Math.max(
+            0, waypoints.size() - 1
+        );
+    }
+
+    public int getCompletedSegments() {
+
+        return Math.max(
+            0,
+            Math.min(
+                currentIndex - 1,
+                getTotalSegments()
+            )
+        );
+    }
+
+    public int getRemainingSegments() {
+
+        return getTotalSegments()
+            - getCompletedSegments();
+    }
+
+    public double getSegmentProgress() {
+
+        int total = getTotalSegments();
+
+        if (total == 0) {
+            return hasFinished() ? 100 : 0;
+        }
+
+        return 100.0 *
+            getCompletedSegments() / total;
+    }
+
+    public List<BlockPos> getWaypoints() {
+        return waypoints;
+    }
+
+    public boolean isActive() {
+        return active;
+    }
+
+    public boolean isCompleteRoute() {
+        return completeRoute;
+    }
+
+    public void stop() {
+
+        waypoints = List.of();
+
+        currentIndex = 0;
+
+        completeRoute = false;
+        active = false;
+    }
+}
+
+
+========================================
+C:\Users\Carlos A\Downloads\gps-3d-ia-template-1.21.1\src\client\java\com\gps3d\client\navigation\TargetSelector.java
+========================================
+
+
+package com.gps3d.client.navigation;
+
+import com.gps3d.client.graph.GraphBuilder;
+import com.gps3d.client.graph.Node;
+
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.util.hit.BlockHitResult;
+import net.minecraft.util.hit.HitResult;
+import net.minecraft.util.math.BlockPos;
+
+public class TargetSelector {
+
+    private static final double MAX_DISTANCE = 64.0;
+
+    public Node selectTarget(GraphBuilder graphBuilder) {
+
+        MinecraftClient client =
+            MinecraftClient.getInstance();
+
+        if (client.player == null || client.world == null) {
+            return null;
+        }
+
+        HitResult hit = client.player.raycast(
+            MAX_DISTANCE,
+            1.0F,
+            false
+        );
+
+        if (hit.getType() != HitResult.Type.BLOCK) {
+            return null;
+        }
+
+        BlockHitResult blockHit = (BlockHitResult) hit;
+
+        BlockPos target = blockHit.getBlockPos().up();
+
+        BlockPos ground = graphBuilder.findGround(
+            client.world,
+            target
+        );
+
+        if (ground == null) {
+            return null;
+        }
+
+        return new Node(
+            ground.getX(),
+            ground.getY(),
+            ground.getZ()
+        );
+    }
+}
+
+
+========================================
+C:\Users\Carlos A\Downloads\gps-3d-ia-template-1.21.1\src\client\java\com\gps3d\client\pathfinding\AStar3D.java
+========================================
+
+
+package com.gps3d.client.pathfinding;
+
+import com.gps3d.client.graph.Node;
+import com.gps3d.client.graph.Edge;
+import com.gps3d.client.graph.TerrainGraph;
+
+import java.util.*;
+
+public class AStar3D {
+
+    private record SearchNode(
+        Node node,
+        double g,
+        double f,
+        long order
+    ) {}
+
+    public List<Node> findPath(
+        TerrainGraph graph,
+        Node start,
+        Node goal
+    ) {
+
+        Map<Node, Double> gScore = new HashMap<>();
+        Map<Node, Node> cameFrom = new HashMap<>();
+
+        PriorityQueue<SearchNode> open =
+            new PriorityQueue<>(
+                Comparator
+                    .comparingDouble(SearchNode::f)
+                    .thenComparingLong(SearchNode::order)
+            );
+
+        long order = 0;
+
+        gScore.put(start, 0.0);
+
+        open.add(new SearchNode(
+            start,
+            0.0,
+            start.distanceTo(goal),
+            order++
+        ));
+
+        while (!open.isEmpty()) {
+
+            SearchNode entry = open.poll();
+            Node current = entry.node();
+
+            if (entry.g() > gScore.getOrDefault(
+                    current, Double.POSITIVE_INFINITY)) {
+                continue;
+            }
+
+            if (current.equals(goal)) {
+                return reconstructPath(
+                    cameFrom,
+                    current
+                );
+            }
+
+            for (Edge edge : graph.getNeighbors(current)) {
+
+                Node neighbor = edge.to();
+
+                double tentativeG =
+                    gScore.get(current) + edge.cost();
+
+                double previousG =
+                    gScore.getOrDefault(
+                        neighbor,
+                        Double.POSITIVE_INFINITY
+                    );
+
+                if (tentativeG < previousG) {
+
+                    cameFrom.put(neighbor, current);
+
+                    gScore.put(neighbor, tentativeG);
+
+                    double h =
+                        neighbor.distanceTo(goal);
+
+                    double f = tentativeG + h;
+
+                    open.add(new SearchNode(
+                        neighbor,
+                        tentativeG,
+                        f,
+                        order++
+                    ));
+                }
+            }
+        }
+
+        return List.of();
+    }
+
+    private List<Node> reconstructPath(
+        Map<Node, Node> cameFrom,
+        Node current
+    ) {
+
+        List<Node> path = new ArrayList<>();
+
+        path.add(current);
+
+        while (cameFrom.containsKey(current)) {
+
+            current = cameFrom.get(current);
+
+            path.add(current);
+        }
+
+        Collections.reverse(path);
+
+        return path;
+    }
+}
+
+
+========================================
+C:\Users\Carlos A\Downloads\gps-3d-ia-template-1.21.1\src\client\java\com\gps3d\client\render\GlobalRouteRenderer.java
+========================================
+
+
+package com.gps3d.client.render;
+
+import com.gps3d.client.graph.Node;
+import com.gps3d.client.navigation.GlobalNavigationService;
+
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.particle.DustParticleEffect;
+
+import org.joml.Vector3f;
+
+import java.util.List;
+
+public class GlobalRouteRenderer {
+
+    private static final DustParticleEffect ROUTE =
+        new DustParticleEffect(
+            new Vector3f(0.15f, 1.0f, 0.45f),
+            1.2f
+        );
+
+    private static final DustParticleEffect TARGET =
+        new DustParticleEffect(
+            new Vector3f(1.0f, 0.8f, 0.1f),
+            1.5f
+        );
+
+    public void render() {
+
+        MinecraftClient client =
+            MinecraftClient.getInstance();
+
+        if (client.world == null ||
+            client.player == null) {
+
+            return;
+        }
+
+        var service =
+            GlobalNavigationService.getInstance();
+
+        var controller = service.getController();
+
+        if (!controller.isActive()) {
+            return;
+        }
+
+        List<Node> path =
+            controller.getLocalPath();
+
+        if (path.isEmpty()) {
+            return;
+        }
+
+        int nearestIndex = 0;
+
+        double nearestDistance =
+            Double.POSITIVE_INFINITY;
+
+        for (int i = 0; i < path.size(); i++) {
+
+            Node node = path.get(i);
+
+            double distance =
+                client.player.squaredDistanceTo(
+                    node.x() + 0.5,
+                    node.y(),
+                    node.z() + 0.5
+                );
+
+            if (distance < nearestDistance) {
+
+                nearestDistance = distance;
+                nearestIndex = i;
+            }
+        }
+
+        int end = Math.min(
+            path.size(),
+            nearestIndex + 80
+        );
+
+        for (int i = nearestIndex;
+             i < end - 1; i++) {
+
+            Node from = path.get(i);
+            Node to = path.get(i + 1);
+
+            for (int j = 0; j < 3; j++) {
+
+                double t = j / 3.0;
+
+                double x = from.x() + 0.5
+                    + (to.x() - from.x()) * t;
+
+                double y = from.y() + 0.15
+                    + (to.y() - from.y()) * t;
+
+                double z = from.z() + 0.5
+                    + (to.z() - from.z()) * t;
+
+                client.world.addParticle(
+                    ROUTE,
+                    x, y, z,
+                    0, 0, 0
+                );
+            }
+        }
+
+        Node target =
+            controller.getLocalTarget();
+
+        if (target != null) {
+
+            for (int i = 0; i < 6; i++) {
+
+                client.world.addParticle(
+                    TARGET,
+                    target.x() + 0.5,
+                    target.y() + i * 0.3,
+                    target.z() + 0.5,
+                    0, 0, 0
+                );
+            }
+        }
+    }
+}
+
+
+========================================
+C:\Users\Carlos A\Downloads\gps-3d-ia-template-1.21.1\src\client\java\com\gps3d\client\render\MapRenderCache.java
+========================================
+
+
+package com.gps3d.client.render;
+
+import com.gps3d.client.worldmap.WorldMapCache;
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.world.ClientWorld;
+import net.minecraft.client.gui.DrawContext;
+
+import java.util.Arrays;
+
+public class MapRenderCache {
+
+    private static final int UNKNOWN_COLOR =
+        0xFF151A20;
+
+    private static final int MAX_SAMPLES = 2048;
+
+    private static final long UPDATE_INTERVAL =
+        500000000L;
+
+    private static final long TIME_BUDGET =
+        2000000L;
+
+    private final WorldMapCache scanner =
+        WorldMapCache.getInstance();
+
+    private ClientWorld activeWorld;
+
+    private int[] colors = new int[0];
+
+    private int columns;
+    private int rows;
+    private int step;
+
+    private int lastLeft;
+    private int lastTop;
+    private int lastRight;
+    private int lastBottom;
+
+    private double lastCenterX;
+    private double lastCenterZ;
+    private double lastZoom;
+
+    private int cursor;
+
+    private long lastUpdate;
+
+    private boolean refreshing;
+
+    private void reset(
+        int left, int top,
+        int right, int bottom,
+        double centerX,
+        double centerZ,
+        double zoom
+    ) {
+
+        lastLeft = left;
+        lastTop = top;
+        lastRight = right;
+        lastBottom = bottom;
+
+        lastCenterX = centerX;
+        lastCenterZ = centerZ;
+        lastZoom = zoom;
+
+        step = Math.max(
+            3,
+            (int) Math.ceil(zoom)
+        );
+
+        if (zoom < 0.5) {
+            step = Math.max(step, 5);
+        }
+
+        columns = (right - left + step - 1)
+            / step;
+
+        rows = (bottom - top + step - 1)
+            / step;
+
+        colors = new int[columns * rows];
+
+        Arrays.fill(colors, UNKNOWN_COLOR);
+
+        cursor = 0;
+
+        refreshing = true;
+    }
+
+    public void render(
+        DrawContext context,
+        int left, int top,
+        int right, int bottom,
+        double centerX,
+        double centerZ,
+        double zoom
+    ) {
+
+        if (right <= left ||
+            bottom <= top ||
+            zoom <= 0) {
+
+            return;
+        }
+
+        ClientWorld world =
+            MinecraftClient.getInstance().world;
+
+        if (world == null) return;
+
+        boolean changed =
+            world != activeWorld ||
+            colors.length == 0 ||
+            left != lastLeft ||
+            top != lastTop ||
+            right != lastRight ||
+            bottom != lastBottom ||
+            centerX != lastCenterX ||
+            centerZ != lastCenterZ ||
+            zoom != lastZoom;
+
+        if (changed) {
+
+            activeWorld = world;
+
+            reset(
+                left, top,
+                right, bottom,
+                centerX, centerZ, zoom
+            );
+        }
+
+        long now = System.nanoTime();
+
+        if (!refreshing &&
+            now - lastUpdate >= UPDATE_INTERVAL) {
+
+            cursor = 0;
+            refreshing = true;
+        }
+
+        int midX = (left + right) / 2;
+        int midY = (top + bottom) / 2;
+
+        if (refreshing) {
+
+            long deadline =
+                System.nanoTime() + TIME_BUDGET;
+
+            int processed = 0;
+
+            while (cursor < colors.length &&
+                   processed < MAX_SAMPLES &&
+                   System.nanoTime() < deadline) {
+
+                int col = cursor % columns;
+                int row = cursor / columns;
+
+                int px = left + col * step;
+                int py = top + row * step;
+
+                int x = (int) Math.floor(
+                    centerX + (px - midX) / zoom
+                );
+
+                int z = (int) Math.floor(
+                    centerZ + (py - midY) / zoom
+                );
+
+                colors[cursor] =
+                    scanner.getTerrainColor(x, z);
+
+                cursor++;
+                processed++;
+            }
+
+            if (cursor >= colors.length) {
+
+                refreshing = false;
+
+                lastUpdate = System.nanoTime();
+            }
+        }
+
+        for (int row = 0; row < rows; row++) {
+
+            int col = 0;
+
+            while (col < columns) {
+
+                int color =
+                    colors[row * columns + col];
+
+                int end = col + 1;
+
+                while (end < columns &&
+                    colors[row * columns + end]
+                        == color) {
+
+                    end++;
+                }
+
+                int px = left + col * step;
+                int py = top + row * step;
+
+                context.fill(
+                    px,
+                    py,
+                    Math.min(
+                        right,
+                        left + end * step
+                    ),
+                    Math.min(bottom, py + step),
+                    color
+                );
+
+                col = end;
+            }
+        }
+    }
+
+    public boolean isRefreshing() {
+        return refreshing;
+    }
+
+    public int getSampleCount() {
+        return colors.length;
+    }
+}
+
+
+========================================
+C:\Users\Carlos A\Downloads\gps-3d-ia-template-1.21.1\src\client\java\com\gps3d\client\render\MapRouteRenderer.java
+========================================
+
+
+package com.gps3d.client.render;
+
+import com.gps3d.client.graph.Node;
+import com.gps3d.client.navigation.GlobalNavigationService;
+
+import net.minecraft.client.gui.DrawContext;
+import net.minecraft.util.math.BlockPos;
+
+import java.util.List;
+
+public class MapRouteRenderer {
+
+    private static final int REGIONAL_COLOR =
+        0xFFFFCF55;
+
+    private static final int LOCAL_COLOR =
+        0xFF50EF9A;
+
+    public void render(
+        DrawContext context,
+        double centerX,
+        double centerZ,
+        double zoom,
+        int midX,
+        int midY,
+        int left,
+        int top,
+        int right,
+        int bottom
+    ) {
+
+        var controller =
+            GlobalNavigationService.getInstance()
+                .getController();
+
+        if (!controller.isActive()) {
+            return;
+        }
+
+        List<BlockPos> regional =
+            controller.getRegionalPath();
+
+        List<Node> local =
+            controller.getLocalPath();
+
+        for (int i = 1; i < regional.size(); i++) {
+
+            BlockPos a = regional.get(i - 1);
+            BlockPos b = regional.get(i);
+
+            drawLine(
+                context,
+                midX + (a.getX() + 0.5 - centerX) * zoom,
+                midY + (a.getZ() + 0.5 - centerZ) * zoom,
+                midX + (b.getX() + 0.5 - centerX) * zoom,
+                midY + (b.getZ() + 0.5 - centerZ) * zoom,
+                left, top, right, bottom,
+                REGIONAL_COLOR, true
+            );
+        }
+
+        for (int i = 1; i < local.size(); i++) {
+
+            Node a = local.get(i - 1);
+            Node b = local.get(i);
+
+            drawLine(
+                context,
+                midX + (a.x() + 0.5 - centerX) * zoom,
+                midY + (a.z() + 0.5 - centerZ) * zoom,
+                midX + (b.x() + 0.5 - centerX) * zoom,
+                midY + (b.z() + 0.5 - centerZ) * zoom,
+                left, top, right, bottom,
+                LOCAL_COLOR, false
+            );
+        }
+    }
+
+    private void drawLine(
+        DrawContext context,
+        double x1,
+        double y1,
+        double x2,
+        double y2,
+        int left,
+        int top,
+        int right,
+        int bottom,
+        int color,
+        boolean dashed
+    ) {
+
+        double dx = x2 - x1;
+        double dy = y2 - y1;
+
+        double[] range = {0.0, 1.0};
+
+        if (!clip(-dx, x1 - left, range) ||
+            !clip(dx, right - 1 - x1, range) ||
+            !clip(-dy, y1 - top, range) ||
+            !clip(dy, bottom - 1 - y1, range)) {
+
+            return;
+        }
+
+        double startX = x1 + dx * range[0];
+        double startY = y1 + dy * range[0];
+
+        double endX = x1 + dx * range[1];
+        double endY = y1 + dy * range[1];
+
+        double length = Math.hypot(
+            endX - startX,
+            endY - startY
+        );
+
+        int steps = Math.max(
+            1, (int) Math.ceil(length)
+        );
+
+        for (int i = 0; i <= steps; i++) {
+
+            if (dashed && i % 10 >= 6) {
+                continue;
+            }
+
+            double t = (double) i / steps;
+
+            int x = (int) Math.round(
+                startX + (endX - startX) * t
+            );
+
+            int y = (int) Math.round(
+                startY + (endY - startY) * t
+            );
+
+            context.fill(
+                x - 1, y - 1,
+                x + 2, y + 2,
+                color
+            );
+        }
+    }
+
+    private boolean clip(
+        double p,
+        double q,
+        double[] range
+    ) {
+
+        if (p == 0) {
+            return q >= 0;
+        }
+
+        double r = q / p;
+
+        if (p < 0) {
+
+            if (r > range[1]) return false;
+
+            range[0] = Math.max(range[0], r);
+
+        } else {
+
+            if (r < range[0]) return false;
+
+            range[1] = Math.min(range[1], r);
+        }
+
+        return true;
+    }
+}
+
+
+========================================
+C:\Users\Carlos A\Downloads\gps-3d-ia-template-1.21.1\src\client\java\com\gps3d\client\render\RouteRenderer.java
+========================================
+
+
+package com.gps3d.client.render;
+
+import com.gps3d.client.graph.Node;
+import com.gps3d.client.navigation.GPSNavigator;
+
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.particle.DustParticleEffect;
+
+import org.joml.Vector3f;
+
+import java.util.List;
+
+public class RouteRenderer {
+
+    private static final DustParticleEffect RED =
+        new DustParticleEffect(
+            new Vector3f(1.0f, 0.0f, 0.0f),
+            1.2f
+        );
+
+    public void render(GPSNavigator navigator) {
+
+        MinecraftClient client =
+            MinecraftClient.getInstance();
+
+        if (client.world == null ||
+            client.player == null) {
+            return;
+        }
+
+        List<Node> route = navigator.getRoute();
+
+        if (route.size() < 2) {
+            return;
+        }
+
+        int start = Math.max(
+    0,
+    navigator.getCompletedSteps()
+);
+
+int end = Math.min(
+    route.size() - 1,
+    start + 80
+);
+
+        for (int i = start;
+             i < end; i++) {
+
+            Node a = route.get(i);
+            Node b = route.get(i + 1);
+
+            for (double t = 0;
+                 t < 1.0; t += 0.4) {
+
+                double x = a.x() + 0.5
+                    + (b.x() - a.x()) * t;
+
+                double y = a.y() + 0.15
+                    + (b.y() - a.y()) * t;
+
+                double z = a.z() + 0.5
+                    + (b.z() - a.z()) * t;
+
+                client.world.addParticle(
+                    RED,
+                    x, y, z,
+                    0, 0, 0
+                );
+            }
+        }
+    }
+}
+
+
+========================================
+C:\Users\Carlos A\Downloads\gps-3d-ia-template-1.21.1\src\client\java\com\gps3d\client\safety\RiskEvaluator.java
+========================================
+
+
+package com.gps3d.client.safety;
+
+import com.gps3d.client.graph.Node;
+import net.minecraft.entity.mob.*;
+import java.util.List;
+
+public class RiskEvaluator {
+
+    public double getThreatWeight(HostileEntity entity) {
+
+        if (entity instanceof WardenEntity) {
+            return 10.0;
+        }
+
+        if (entity instanceof CreeperEntity) {
+            return 9.0;
+        }
+
+        if (entity instanceof SkeletonEntity) {
+            return 6.0;
+        }
+
+        if (entity instanceof SpiderEntity) {
+            return 4.0;
+        }
+
+        if (entity instanceof ZombieEntity) {
+            return 3.0;
+        }
+
+        return 5.0;
+    }
+
+    public double calculateRisk(
+        Node node,
+        List<HostileEntity> threats
+    ) {
+
+        double risk = 0.0;
+
+        for (HostileEntity entity : threats) {
+
+            double distance = Math.sqrt(
+                entity.squaredDistanceTo(
+                    node.x() + 0.5,
+                    node.y(),
+                    node.z() + 0.5
+                )
+            );
+
+            double radius = 8.0;
+
+            if (distance < radius) {
+
+                double proximity =
+                    1.0 - distance / radius;
+
+                risk += getThreatWeight(entity)
+                    * proximity;
+            }
+        }
+
+        return risk;
+    }
+}
+
+
+========================================
+C:\Users\Carlos A\Downloads\gps-3d-ia-template-1.21.1\src\client\java\com\gps3d\client\safety\ThreatDetector.java
+========================================
+
+
+package com.gps3d.client.safety;
+
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.entity.mob.HostileEntity;
+import net.minecraft.util.math.Box;
+
+import java.util.List;
+
+public class ThreatDetector {
+
+    private static final double RADIUS = 32.0;
+
+    public List<HostileEntity> scan() {
+
+        MinecraftClient client =
+            MinecraftClient.getInstance();
+
+        if (client.player == null ||
+            client.world == null) {
+            return List.of();
+        }
+
+        Box area = client.player
+            .getBoundingBox()
+            .expand(RADIUS);
+
+        return client.world.getEntitiesByClass(
+            HostileEntity.class,
+            area,
+            entity -> entity.isAlive()
+                && entity.squaredDistanceTo(
+                    client.player
+                ) <= RADIUS * RADIUS
+        );
+    }
+
+    public int getThreatCount() {
+        return scan().size();
+    }
+
+    public String getRiskLevel() {
+
+        int threats = getThreatCount();
+
+        if (threats == 0) {
+            return "BAJO";
+        }
+
+        if (threats <= 2) {
+            return "MEDIO";
+        }
+
+        if (threats <= 5) {
+            return "ALTO";
+        }
+
+        return "CRITICO";
+    }
+}
+
+
+========================================
+C:\Users\Carlos A\Downloads\gps-3d-ia-template-1.21.1\src\client\java\com\gps3d\client\safety\ThreatSnapshot.java
+========================================
+
+
+package com.gps3d.client.safety;
+
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.world.ClientWorld;
+
+public class ThreatSnapshot {
+
+    private final ThreatDetector detector =
+        new ThreatDetector();
+
+    private ClientWorld activeWorld;
+
+    private long lastUpdate = 0;
+
+    private int hostileCount = 0;
+
+    private String risk = "BAJO";
+
+    private static final long UPDATE_INTERVAL =
+        1000000000L;
+
+    public void update() {
+
+        MinecraftClient client =
+            MinecraftClient.getInstance();
+
+        if (client.world != activeWorld) {
+
+            activeWorld = client.world;
+
+            lastUpdate = 0;
+            hostileCount = 0;
+            risk = "BAJO";
+        }
+
+        if (client.world == null ||
+            client.player == null) {
+            return;
+        }
+
+        long now = System.nanoTime();
+
+        if (lastUpdate != 0 &&
+            now - lastUpdate < UPDATE_INTERVAL) {
+            return;
+        }
+
+        hostileCount = detector.getThreatCount();
+
+        risk = hostileCount == 0
+            ? "BAJO"
+            : hostileCount <= 2
+                ? "MEDIO"
+                : hostileCount <= 5
+                    ? "ALTO"
+                    : "CRITICO";
+
+        lastUpdate = now;
+    }
+
+    public int getThreatCount() {
+        return hostileCount;
+    }
+
+    public String getRiskLevel() {
+        return risk;
+    }
+}
+
+
+========================================
+C:\Users\Carlos A\Downloads\gps-3d-ia-template-1.21.1\src\client\java\com\gps3d\client\ui\CoordinatePanel.java
+========================================
+
+
+package com.gps3d.client.ui;
+
+import net.minecraft.client.font.TextRenderer;
+import net.minecraft.client.gui.DrawContext;
+import net.minecraft.client.gui.widget.TextFieldWidget;
+import net.minecraft.text.Text;
+import net.minecraft.util.math.BlockPos;
+
+import java.util.List;
+
+public class CoordinatePanel {
+
+    private final TextFieldWidget xField;
+    private final TextFieldWidget yField;
+    private final TextFieldWidget zField;
+
+    private final int x;
+    private final int y;
+    private final int width;
+    private final int color;
+    private final String title;
+
+    public CoordinatePanel(
+        TextRenderer renderer,
+        int x,
+        int y,
+        int width,
+        String title,
+        int color
+    ) {
+
+        this.x = x;
+        this.y = y;
+        this.width = width;
+        this.title = title;
+        this.color = color;
+
+        int fieldWidth = (width - 32) / 3;
+
+        xField = createField(
+            renderer, x + 8, y + 34,
+            fieldWidth, "X"
+        );
+
+        yField = createField(
+            renderer, x + 12 + fieldWidth,
+            y + 34, fieldWidth, "Y"
+        );
+
+        zField = createField(
+            renderer, x + 16 + fieldWidth * 2,
+            y + 34, fieldWidth, "Z"
+        );
+    }
+
+    private TextFieldWidget createField(
+        TextRenderer renderer,
+        int x,
+        int y,
+        int width,
+        String axis
+    ) {
+
+        TextFieldWidget field =
+            new TextFieldWidget(
+                renderer,
+                x, y, width, 20,
+                Text.literal(axis)
+            );
+
+        field.setMaxLength(10);
+
+        field.setTextPredicate(
+            value -> value.matches("-?\\d*")
+        );
+
+        field.setText("");
+
+        return field;
+    }
+
+    public List<TextFieldWidget> getFields() {
+        return List.of(xField, yField, zField);
+    }
+
+    public void setPosition(BlockPos pos) {
+
+        if (pos == null) {
+
+            xField.setText("");
+            yField.setText("");
+            zField.setText("");
+
+            return;
+        }
+
+        xField.setText(
+            Integer.toString(pos.getX())
+        );
+
+        yField.setText(
+            Integer.toString(pos.getY())
+        );
+
+        zField.setText(
+            Integer.toString(pos.getZ())
+        );
+    }
+
+    public BlockPos getPosition() {
+
+        try {
+
+            int px = Integer.parseInt(
+                xField.getText()
+            );
+
+            int py = Integer.parseInt(
+                yField.getText()
+            );
+
+            int pz = Integer.parseInt(
+                zField.getText()
+            );
+
+            if (Math.abs((long) px) >= 30000000L ||
+                Math.abs((long) pz) >= 30000000L) {
+                return null;
+            }
+
+            return new BlockPos(px, py, pz);
+
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    public boolean isEditing() {
+
+        return xField.isFocused()
+            || yField.isFocused()
+            || zField.isFocused();
+    }
+
+    public void renderBackground(
+        DrawContext context,
+        TextRenderer renderer
+    ) {
+
+        context.fill(
+            x, y,
+            x + width, y + 62,
+            0xFF1C252E
+        );
+
+        context.fill(
+            x, y,
+            x + 2, y + 62,
+            color
+        );
+
+        context.drawTextWithShadow(
+            renderer,
+            title,
+            x + 8, y + 7,
+            color
+        );
+
+        int fieldWidth = (width - 32) / 3;
+
+        context.drawTextWithShadow(
+            renderer, "X",
+            x + 8, y + 23,
+            0xFF9CAAB8
+        );
+
+        context.drawTextWithShadow(
+            renderer, "Y",
+            x + 12 + fieldWidth,
+            y + 23,
+            0xFF9CAAB8
+        );
+
+        context.drawTextWithShadow(
+            renderer, "Z",
+            x + 16 + fieldWidth * 2,
+            y + 23,
+            0xFF9CAAB8
+        );
+    }
+}
+
+
+========================================
+C:\Users\Carlos A\Downloads\gps-3d-ia-template-1.21.1\src\client\java\com\gps3d\client\ui\GPSHudData.java
+========================================
+
+package com.gps3d.client.ui;
+
+import com.gps3d.client.navigation.GlobalNavigationService;
+import com.gps3d.client.navigation.GPSNavigator;
+import com.gps3d.client.graph.Node;
+
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.util.math.BlockPos;
+
+public record GPSHudData(
+    String origin,
+    String destination,
+    double remainingDistance,
+    double progress,
+    int hostileCount,
+    String risk,
+    String status,
+    boolean active,
+    boolean arrived
+) {
+
+    public static GPSHudData capture(
+        int hostileCount,
+        String risk
+    ) {
+        return capture(hostileCount, risk, null);
+    }
+
+    public static GPSHudData capture(
+        int hostileCount,
+        String risk,
+        GPSNavigator legacy
+    ) {
+
+        var client = MinecraftClient.getInstance();
+
+        var service =
+            GlobalNavigationService.getInstance();
+
+        var controller = service.getController();
+
+        BlockPos origin = service.getDisplayOrigin();
+
+        BlockPos destination =
+            service.getDisplayDestination();
+
+        boolean active = service.isActive();
+
+        boolean arrived =
+            "Destino alcanzado".equals(
+                service.getStatus()
+            );
+
+        double distance = 0;
+        double progress = 0;
+
+        String status = service.getStatus();
+
+        String destinationText = format(destination);
+
+        if (destination != null &&
+            !service.isDestinationConfirmed()) {
+
+            destinationText += " (?)";
+        }
+
+        if (client.player != null &&
+            destination != null) {
+
+            BlockPos current =
+                client.player.getBlockPos();
+
+            distance = Math.sqrt(
+                current.getSquaredDistance(destination)
+            );
+
+            if (controller.isActive()) {
+
+                progress =
+                    controller.getProgress(current);
+            }
+        }
+
+        if (!active && !arrived &&
+            legacy != null &&
+            legacy.getStart() != null) {
+
+            origin = toBlockPos(legacy.getStart());
+
+            destination = toBlockPos(legacy.getGoal());
+
+            destinationText = format(destination);
+
+            status = legacy.getStatus();
+
+            arrived =
+                "Destino alcanzado".equals(status);
+
+            active = destination != null && !arrived;
+
+            if (client.player != null &&
+                destination != null) {
+
+                distance = Math.sqrt(
+                    client.player.getBlockPos()
+                        .getSquaredDistance(destination)
+                );
+            }
+
+            progress = legacy.getProgressPercent();
+        }
+
+        if (arrived) {
+
+            distance = 0;
+            progress = 100;
+
+        } else {
+
+            progress = Math.max(
+                0,
+                Math.min(99.9, progress)
+            );
+        }
+
+        return new GPSHudData(
+            format(origin),
+            destinationText,
+            distance,
+            progress,
+            hostileCount,
+            risk,
+            status,
+            active,
+            arrived
+        );
+    }
+
+    private static BlockPos toBlockPos(Node node) {
+
+        if (node == null) return null;
+
+        return new BlockPos(
+            node.x(), node.y(), node.z()
+        );
+    }
+
+    private static String format(BlockPos pos) {
+
+        if (pos == null) {
+            return "Sin establecer";
+        }
+
+        return pos.getX() + ", "
+            + pos.getY() + ", "
+            + pos.getZ();
+    }
+}
+
+========================================
+C:\Users\Carlos A\Downloads\gps-3d-ia-template-1.21.1\src\client\java\com\gps3d\client\ui\GPSHudRenderer.java
+========================================
+
+
+package com.gps3d.client.ui;
+
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.gui.DrawContext;
+import net.minecraft.client.font.TextRenderer;
+
+import java.util.Locale;
+
+public class GPSHudRenderer {
+
+    private final ModernGPSHud hud =
+        new ModernGPSHud();
+
+    public void render(
+        DrawContext context,
+        GPSHudData data
+    ) {
+
+        MinecraftClient client =
+            MinecraftClient.getInstance();
+
+        if (client.player == null ||
+            client.world == null ||
+            client.options.hudHidden) {
+            return;
+        }
+
+        TextRenderer font = client.textRenderer;
+
+        int x = 8;
+        int y = 8;
+        int width = 200;
+        int height = 244;
+
+        int screenWidth =
+            client.getWindow().getScaledWidth();
+
+        int screenHeight =
+            client.getWindow().getScaledHeight();
+
+        float scale = Math.min(
+            1.0f,
+            Math.min(
+                (screenWidth - 16f) / width,
+                (screenHeight - 16f) / height
+            )
+        );
+
+        if (scale <= 0) return;
+
+        context.getMatrices().push();
+
+        try {
+
+            context.getMatrices().translate(x, y, 0);
+            context.getMatrices().scale(scale, scale, 1);
+
+            hud.panel(context, 0, 0, width, height);
+
+            hud.text(
+                context, font, "GPS 3D IA",
+                10, 10, ModernGPSHud.GREEN
+            );
+
+            String state = data.arrived()
+                ? "COMPLETADO"
+                : data.active()
+                    ? "ACTIVO"
+                    : "LISTO";
+
+            hud.text(
+                context, font, state,
+                width - font.getWidth(state) - 10,
+                10, ModernGPSHud.GREEN
+            );
+
+            hud.divider(context, 10, 25, 180);
+
+            hud.text(
+                context, font, "ORIGEN A",
+                10, 33, ModernGPSHud.BLUE
+            );
+
+            hud.text(
+                context, font, font.trimToWidth(data.origin(), 180),
+                10, 45, ModernGPSHud.WHITE
+            );
+
+            hud.text(
+                context, font, "DESTINO B",
+                10, 61, ModernGPSHud.RED
+            );
+
+            hud.text(
+                context, font, font.trimToWidth(data.destination(), 180),
+                10, 73, ModernGPSHud.WHITE
+            );
+
+            hud.divider(context, 10, 88, 180);
+
+            hud.text(
+                context, font, "DISTANCIA DIRECTA",
+                10, 96, ModernGPSHud.MUTED
+            );
+
+            String distance =
+                data.active() || data.arrived()
+                    ? String.format(
+                        Locale.ROOT,
+                        "%.1f bloques",
+                        data.remainingDistance()
+                    )
+                    : "Sin ruta";
+
+            hud.text(
+                context, font, distance,
+                10, 109, ModernGPSHud.GREEN
+            );
+
+            hud.text(
+                context, font,
+                String.format(
+                    Locale.ROOT,
+                    "Progreso estimado: %.1f%%",
+                    data.progress()
+                ),
+                10, 125, ModernGPSHud.WHITE
+            );
+
+            hud.progressBar(
+                context, 10, 139,
+                180, data.progress()
+            );
+
+            hud.divider(context, 10, 152, 180);
+
+            hud.text(
+                context, font, "SEGURIDAD",
+                10, 160, ModernGPSHud.MUTED
+            );
+
+            hud.text(
+                context, font,
+                "Hostiles: " + data.hostileCount(),
+                10, 173, ModernGPSHud.WHITE
+            );
+
+            hud.text(
+                context, font,
+                "Riesgo: " + data.risk(),
+                10, 185,
+                hud.getRiskColor(data.risk())
+            );
+
+            hud.divider(context, 10, 199, 180);
+
+            String status = font.trimToWidth(
+                data.status(), 180
+            );
+
+            hud.text(
+                context, font, status,
+                10, 207, ModernGPSHud.GREEN
+            );
+
+            hud.text(
+                context, font,
+                "[7] Mapa  [K] Cancelar",
+                10, 222, ModernGPSHud.MUTED
+            );
+
+            hud.text(
+                context, font,
+                "[F8] Mostrar/Ocultar HUD",
+                10, 233, ModernGPSHud.MUTED
+            );
+
+        } finally {
+
+            context.getMatrices().pop();
+        }
+    }
+}
+
+
+========================================
+C:\Users\Carlos A\Downloads\gps-3d-ia-template-1.21.1\src\client\java\com\gps3d\client\ui\GPSKeyControls.java
+========================================
+
+package com.gps3d.client.ui;
+
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.option.KeyBinding;
+import net.minecraft.client.util.InputUtil;
+
+import org.lwjgl.glfw.GLFW;
+
+public class GPSKeyControls {
+
+    private static boolean initialized = false;
+
+    public static void resolveConflict(
+        MinecraftClient client
+    ) {
+
+        if (initialized || client == null) {
+            return;
+        }
+
+        initialized = true;
+
+        KeyBinding slotSeven =
+            client.options.hotbarKeys[6];
+
+        if (slotSeven.matchesKey(
+            GLFW.GLFW_KEY_7, 0
+        )) {
+
+            slotSeven.setBoundKey(
+                InputUtil.Type.KEYSYM.createFromCode(
+                    GLFW.GLFW_KEY_KP_7
+                )
+            );
+
+            KeyBinding.updateKeysByCode();
+        }
+    }
+}
+
+========================================
+C:\Users\Carlos A\Downloads\gps-3d-ia-template-1.21.1\src\client\java\com\gps3d\client\ui\GPSMapScreen.java
+========================================
+
+
+package com.gps3d.client.ui;
+
+import com.gps3d.client.worldmap.WorldMapCache;
+import net.minecraft.client.gui.DrawContext;
+import net.minecraft.client.gui.screen.Screen;
+import net.minecraft.text.Text;
+import net.minecraft.client.gui.widget.ButtonWidget;
+import net.minecraft.util.math.BlockPos;
+import com.gps3d.client.map.MapSelection;
+import com.gps3d.client.map.HeightMode;
+import org.lwjgl.glfw.GLFW;
+
+public class GPSMapScreen extends Screen {
+
+    private final WorldMapCache scanner =
+        WorldMapCache.getInstance();
+
+    private final MapSelection selection =
+    MapSelection.getInstance();
+
+private CoordinatePanel originPanel;
+private CoordinatePanel destinationPanel;
+
+private String feedback = "";
+
+    private final com.gps3d.client.navigation.GlobalNavigationService
+        navigation =
+            com.gps3d.client.navigation.GlobalNavigationService.getInstance();
+
+    private BlockPos displayedOrigin;
+    private BlockPos displayedDestination;
+
+    private BlockPos visualOrigin() {
+
+        if (navigation.isActive() ||
+            "Destino alcanzado".equals(navigation.getStatus())) {
+
+            BlockPos pos = navigation.getDisplayOrigin();
+
+            if (pos != null) return pos;
+        }
+
+        return selection.getOrigin();
+    }
+
+    private BlockPos visualDestination() {
+
+        if (navigation.isActive() ||
+            "Destino alcanzado".equals(navigation.getStatus())) {
+
+            BlockPos pos = navigation.getDisplayDestination();
+
+            if (pos != null) return pos;
+        }
+
+        return selection.getDestination();
+    }
+
+    private void synchronizePanels() {
+
+    if (originPanel == null ||
+        destinationPanel == null) {
+
+        return;
+    }
+
+        BlockPos a = visualOrigin();
+        BlockPos b = visualDestination();
+
+        if (!originPanel.isEditing() &&
+            !java.util.Objects.equals(displayedOrigin, a)) {
+
+            originPanel.setPosition(a);
+            displayedOrigin = a;
+        }
+
+        if (!destinationPanel.isEditing() &&
+            !java.util.Objects.equals(displayedDestination, b)) {
+
+            destinationPanel.setPosition(b);
+            displayedDestination = b;
+        }
+    }
+private boolean navigationRequested = false;
+
+private static final int MAP_TOP = 126;
+
+private final com.gps3d.client.render.MapRouteRenderer
+    mapRouteRenderer =
+        new com.gps3d.client.render.MapRouteRenderer();
+
+private final com.gps3d.client.render.MapRenderCache
+    mapRenderCache =
+        new com.gps3d.client.render.MapRenderCache();
+
+private double centerX;
+    private double centerZ;
+    private double zoom = 2.0;
+    private boolean initialized = false;
+
+    public GPSMapScreen() {
+        super(Text.literal("GPS 3D IA"));
+    }
+
+    @Override
+    protected void init() {
+
+    int panelWidth = (width - 36) / 2;
+    int secondX = 24 + panelWidth;
+
+    originPanel = new CoordinatePanel(
+        textRenderer, 12, 32,
+        panelWidth, "ORIGEN A", 0xFF38A9FF
+    );
+
+    destinationPanel = new CoordinatePanel(
+        textRenderer, secondX, 32,
+        panelWidth, "DESTINO B", 0xFFFF5555
+    );
+
+    originPanel.getFields().forEach(
+        field -> addDrawableChild(field)
+    );
+
+    destinationPanel.getFields().forEach(
+        field -> addDrawableChild(field)
+    );
+
+    originPanel.setPosition(selection.getOrigin());
+    destinationPanel.setPosition(
+        selection.getDestination()
+    );
+
+    int buttonWidth = (panelWidth - 4) / 2;
+
+    addDrawableChild(
+        ButtonWidget.builder(
+            Text.literal("Aplicar A"),
+            button -> applyCoordinates(true)
+        ).dimensions(
+            12, 98, buttonWidth, 20
+        ).build()
+    );
+
+    addDrawableChild(
+        ButtonWidget.builder(
+            Text.literal("Mi ubicacion"),
+            button -> {
+                navigation.stop();
+
+displayedOrigin = null;
+
+selection.useCurrentPosition();
+                originPanel.setPosition(
+                    selection.getOrigin()
+                );
+
+                if (client.player != null) {
+                    centerX = client.player.getX();
+                    centerZ = client.player.getZ();
+                }
+
+                feedback = "Origen actualizado";
+            }
+        ).dimensions(
+            16 + buttonWidth, 98,
+            buttonWidth, 20
+        ).build()
+    );
+
+    addDrawableChild(
+        ButtonWidget.builder(
+            Text.literal("Aplicar B"),
+            button -> applyCoordinates(false)
+        ).dimensions(
+            secondX, 98, buttonWidth, 20
+        ).build()
+    );
+
+    addDrawableChild(
+        ButtonWidget.builder(
+            Text.literal("Elegir B"),
+            button -> {
+                selection.setMode(
+                    MapSelection.SelectionMode.DESTINATION
+                );
+                feedback = "Selecciona el destino en el mapa";
+            }
+        ).dimensions(
+            secondX + buttonWidth + 4,
+            98, buttonWidth, 20
+        ).build()
+    );
+
+    addDrawableChild(
+        ButtonWidget.builder(
+            Text.literal("Iniciar navegacion"),
+            button -> {
+                if (selection.isReady()) {
+                    navigationRequested =
+    com.gps3d.client.navigation.NavigationRequest.submit(
+        selection.getOrigin(),
+        selection.getDestination(),
+        selection.isAutomaticOrigin(), selection.getOriginHeightMode(), selection.getDestinationHeightMode()
+    );
+
+if (navigationRequested) {
+    feedback = "Ruta solicitada";
+    client.setScreen(null);
+} else {
+    feedback = "No se pudo solicitar la ruta";
+}
+                } else {
+                    feedback = "Selecciona los puntos A y B";
+                }
+            }
+        ).dimensions(
+            width - 142, height - 25,
+            130, 20
+        ).build()
+    );
+
+        if (!initialized && client.player != null) {
+            centerX = client.player.getX();
+            centerZ = client.player.getZ();
+            initialized = true;
+        }
+    }
+
+    @Override
+    public void render(
+        DrawContext context,
+        int mouseX,
+        int mouseY,
+        float delta
+    ) {
+        synchronizePanels();
+
+        context.fill(0, 0, width, height, 0xFF101419);
+
+        int left = 12;
+        int top = MAP_TOP;
+        int right = width - 12;
+        int bottom = height - 32;
+
+        int midX = (left + right) / 2;
+        int midY = (top + bottom) / 2;
+
+        context.enableScissor(left, top, right, bottom);
+
+        mapRenderCache.render(
+    context,
+    left, top,
+    right, bottom,
+    centerX, centerZ,
+    zoom
+);
+mapRouteRenderer.render(
+    context,
+    centerX, centerZ, zoom,
+    midX, midY,
+    left, top, right, bottom
+);
+
+if (client.player != null) {
+
+    int playerX = midX + (int) (
+                (client.player.getX() - centerX) * zoom
+            );
+
+            int playerZ = midY + (int) (
+                (client.player.getZ() - centerZ) * zoom
+            );
+
+            context.fill(
+                playerX - 5, playerZ - 5,
+                playerX + 5, playerZ + 5,
+                0xFFFFFFFF
+            );
+
+            context.fill(
+                playerX - 3, playerZ - 3,
+                playerX + 3, playerZ + 3,
+                0xFF38A9FF
+            );
+
+            context.drawTextWithShadow(
+                textRenderer,
+                "Tu posicion",
+                playerX + 9, playerZ - 4,
+                0xFFFFFFFF
+            );
+        }
+
+        drawMarker(context, visualOrigin(),
+    midX, midY, "A", 0xFF38A9FF);
+
+drawMarker(context, visualDestination(),
+    midX, midY,
+    navigation.isActive() &&
+    !navigation.isDestinationConfirmed()
+        ? "B?" : "B",
+    0xFFFF5555);
+
+context.disableScissor();
+
+        context.fill(
+            0, 0, width, 32,
+            0xFF1B232C
+        );
+
+        context.drawTextWithShadow(
+            textRenderer,
+            "GPS 3D IA | WORLD MAP",
+            12, 12, 0xFF55E0A0
+        );
+
+        int cursorX = (int) Math.floor(
+            centerX + (mouseX - midX) / zoom
+        );
+
+        int cursorZ = (int) Math.floor(
+            centerZ + (mouseY - midY) / zoom
+        );
+
+        context.drawTextWithShadow(
+            textRenderer,
+            "X: " + cursorX + "  Z: " + cursorZ,
+            12, height - 22,
+            0xFFFFFFFF
+        );
+
+        context.drawTextWithShadow(
+            textRenderer,
+            "Zoom: " + String.format("%.2f", zoom),
+            width - 90, 12,
+            0xFFFFFFFF
+        );
+
+        context.drawTextWithShadow(
+    textRenderer,
+    "Seleccion: " +
+    (selection.getMode() == MapSelection.SelectionMode.ORIGIN
+        ? "Origen A" : "Destino B"),
+    12, 22, 0xFF55E0A0
+);
+
+context.drawTextWithShadow(
+    textRenderer,
+    feedback.isEmpty() ? "A: origen | B: destino | R: posicion" : feedback,
+    12, height - 11, 0xFFAAB5C0
+);
+
+originPanel.renderBackground(context, textRenderer);
+destinationPanel.renderBackground(context, textRenderer);
+
+
+
+super.render(context, mouseX, mouseY, delta);
+    }
+
+    private void drawMarker(
+        DrawContext context,
+        BlockPos pos,
+        int midX,
+        int midY,
+        String label,
+        int color
+    ) {
+        if (pos == null) return;
+
+        double sx = midX +
+            (pos.getX() + 0.5 - centerX) * zoom;
+
+        double sy = midY +
+            (pos.getZ() + 0.5 - centerZ) * zoom;
+
+        if (sx < 12 || sx >= width - 12 ||
+            sy < MAP_TOP || sy >= height - 32) {
+            return;
+        }
+
+        int x = (int) sx;
+        int y = (int) sy;
+
+        context.fill(
+            x - 7, y - 7,
+            x + 7, y + 7,
+            0xFFFFFFFF
+        );
+
+        context.fill(
+            x - 6, y - 6,
+            x + 6, y + 6,
+            color
+        );
+
+        context.drawCenteredTextWithShadow(
+            textRenderer, label,
+            x, y - 4, 0xFFFFFFFF
+        );
+    }
+
+    @Override
+    public boolean mouseClicked(
+        double mouseX,
+        double mouseY,
+        int button
+    ) {
+        if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT
+            && mouseX >= 12
+            && mouseX < width - 12
+            && mouseY >= MAP_TOP
+            && mouseY < height - 32) {
+
+            int midX = width / 2;
+            int midY = (MAP_TOP + height - 32) / 2;
+
+            int x = (int) Math.floor(
+                centerX + (mouseX - midX) / zoom
+            );
+
+            int z = (int) Math.floor(
+                centerZ + (mouseY - midY) / zoom
+            );
+
+            if (Math.abs((long) x) >= 30000000L ||
+                Math.abs((long) z) >= 30000000L) {
+                return true;
+            }
+
+            navigation.stop();
+
+            int surface = scanner.getSurfaceY(x, z);
+
+if (surface == Integer.MIN_VALUE ||
+    surface < client.world.getBottomY() ||
+    surface + 1 >= client.world.getTopY()) {
+
+    if (client.player == null) return true;
+
+    selection.select(
+        x,
+        client.player.getBlockY(),
+        z,
+        HeightMode.PROVISIONAL
+    );
+
+    feedback = "Altura provisional: terreno desconocido";
+
+} else {
+
+    selection.select(
+        x,
+        surface + 1,
+        z,
+        HeightMode.SURFACE
+    );
+
+    feedback = "Altura de superficie identificada";
+}
+originPanel.setPosition(selection.getOrigin());
+            destinationPanel.setPosition(selection.getDestination());
+
+            return true;
+        }
+
+        return super.mouseClicked(
+            mouseX, mouseY, button
+        );
+    }
+
+    @Override
+    public boolean mouseScrolled(
+        double mouseX,
+        double mouseY,
+        double horizontalAmount,
+        double verticalAmount
+    ) {
+
+        zoom = Math.max(
+            0.05,
+            Math.min(
+                16.0,
+                zoom * Math.pow(1.25, verticalAmount)
+            )
+        );
+
+        return true;
+    }
+
+    @Override
+    public boolean mouseDragged(
+        double mouseX,
+        double mouseY,
+        int button,
+        double deltaX,
+        double deltaY
+    ) {
+
+        if (button == GLFW.GLFW_MOUSE_BUTTON_RIGHT) {
+            centerX -= deltaX / zoom;
+            centerZ -= deltaY / zoom;
+            return true;
+        }
+
+        return super.mouseDragged(
+            mouseX, mouseY, button, deltaX, deltaY
+        );
+    }
+
+    @Override
+    public boolean shouldPause() {
+        return false;
+    }
+
+    @Override
+    public boolean keyPressed(
+        int keyCode,
+        int scanCode,
+        int modifiers
+    ) {
+
+        if (originPanel.isEditing() ||
+    destinationPanel.isEditing()) {
+
+    return super.keyPressed(
+        keyCode, scanCode, modifiers
+    );
+}
+
+if (keyCode == GLFW.GLFW_KEY_A) {
+    selection.setMode(
+        MapSelection.SelectionMode.ORIGIN
+    );
+    return true;
+}
+
+if (keyCode == GLFW.GLFW_KEY_B) {
+    selection.setMode(
+        MapSelection.SelectionMode.DESTINATION
+    );
+    return true;
+}
+
+if (keyCode == GLFW.GLFW_KEY_R) {
+
+    navigation.stop();
+    displayedOrigin = null;
+    navigation.stop();
+
+displayedOrigin = null;
+
+selection.useCurrentPosition();
+    return true;
+}
+
+if (keyCode == GLFW.GLFW_KEY_7) {
+            close();
+            return true;
+        }
+
+        return super.keyPressed(
+            keyCode, scanCode, modifiers
+        );
+    }
+
+    private void applyCoordinates(boolean origin) {
+
+        CoordinatePanel panel =
+            origin ? originPanel : destinationPanel;
+
+        BlockPos pos = panel.getPosition();
+
+        if (pos == null) {
+            feedback = "Coordenadas invalidas";
+            return;
+        }
+
+        if (client.world != null &&
+            (pos.getY() < client.world.getBottomY() ||
+             pos.getY() >= client.world.getTopY())) {
+
+            feedback = "Altura fuera de la dimension";
+            return;
+        }
+
+        if (origin) {
+            selection.setOrigin(
+                pos.getX(), pos.getY(), pos.getZ()
+            );
+        } else {
+            selection.setDestination(
+                pos.getX(), pos.getY(), pos.getZ()
+            );
+        }
+
+        navigation.stop();
+
+        centerX = pos.getX();
+        centerZ = pos.getZ();
+
+        feedback = origin
+            ? "Origen actualizado"
+            : "Destino actualizado";
+    }
+
+    public boolean isNavigationRequested() {
+        return navigationRequested;
+    }
+}
+
+
+========================================
+C:\Users\Carlos A\Downloads\gps-3d-ia-template-1.21.1\src\client\java\com\gps3d\client\ui\ModernGPSHud.java
+========================================
+
+
+package com.gps3d.client.ui;
+
+import net.minecraft.client.gui.DrawContext;
+import net.minecraft.client.font.TextRenderer;
+
+public class ModernGPSHud {
+
+    public static final int BACKGROUND = 0xE6101820;
+    public static final int PANEL = 0xFF202D36;
+    public static final int GREEN = 0xFF50EF9A;
+    public static final int BLUE = 0xFF60A5FA;
+    public static final int RED = 0xFFF87171;
+    public static final int YELLOW = 0xFFF8CF64;
+    public static final int WHITE = 0xFFFFFFFF;
+    public static final int MUTED = 0xFF9CAAB8;
+
+    public void panel(
+        DrawContext context,
+        int x, int y,
+        int width, int height
+    ) {
+
+        context.fill(
+            x, y,
+            x + width, y + height,
+            BACKGROUND
+        );
+
+        context.fill(
+            x, y,
+            x + 2, y + height,
+            GREEN
+        );
+    }
+
+    public void text(
+        DrawContext context,
+        TextRenderer renderer,
+        String value,
+        int x, int y,
+        int color
+    ) {
+
+        context.drawTextWithShadow(
+            renderer,
+            value,
+            x, y,
+            color
+        );
+    }
+
+    public void divider(
+        DrawContext context,
+        int x, int y,
+        int width
+    ) {
+
+        context.fill(
+            x, y,
+            x + width, y + 1,
+            0xFF34434D
+        );
+    }
+
+    public void progressBar(
+        DrawContext context,
+        int x, int y,
+        int width,
+        double progress
+    ) {
+
+        double safe = Double.isFinite(progress)
+            ? Math.max(0, Math.min(100, progress))
+            : 0;
+
+        int filled = (int) Math.round(
+            width * safe / 100.0
+        );
+
+        context.fill(
+            x, y,
+            x + width, y + 5,
+            PANEL
+        );
+
+        context.fill(
+            x, y,
+            x + filled, y + 5,
+            GREEN
+        );
+    }
+
+    public int getRiskColor(String risk) {
+
+        if (risk == null) {
+            return MUTED;
+        }
+
+        return switch (risk.toUpperCase(
+            java.util.Locale.ROOT
+        )) {
+
+            case "BAJO" -> GREEN;
+            case "MEDIO" -> YELLOW;
+            case "ALTO" -> 0xFFFF9933;
+            case "CRITICO" -> RED;
+            default -> MUTED;
+        };
+    }
+}
+
+
+========================================
+C:\Users\Carlos A\Downloads\gps-3d-ia-template-1.21.1\src\client\java\com\gps3d\client\world\TerrainScanner.java
+========================================
+
+package com.gps3d.client.world;
+
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.world.Heightmap;
+
+public class TerrainScanner {
+
+    private final MinecraftClient client =
+        MinecraftClient.getInstance();
+
+    public String scan() {
+
+        if (client.player == null || client.world == null) {
+            return "Mundo no disponible";
+        }
+
+        BlockPos pos = client.player.getBlockPos();
+
+        BlockPos below = pos.down();
+
+        BlockPos front = pos.offset(
+            client.player.getHorizontalFacing()
+        );
+
+        String ground = client.world
+            .getBlockState(below)
+            .getBlock()
+            .getTranslationKey();
+
+        String obstacle = client.world
+            .getBlockState(front)
+            .getBlock()
+            .getTranslationKey();
+
+        int height = client.world.getTopY(
+            Heightmap.Type.MOTION_BLOCKING,
+            pos.getX(),
+            pos.getZ()
+        );
+
+        String dimension = client.world
+            .getRegistryKey()
+            .getValue()
+            .toString();
+
+        return String.format(
+            "X: %d | Y: %d | Z: %d | Suelo: %s | Frente: %s | Altura: %d | Dimension: %s",
+            pos.getX(),
+            pos.getY(),
+            pos.getZ(),
+            ground,
+            obstacle,
+            height,
+            dimension
+        );
+    }
+}
+
+
+========================================
+C:\Users\Carlos A\Downloads\gps-3d-ia-template-1.21.1\src\client\java\com\gps3d\client\worldmap\WorldMapAutoSave.java
+========================================
+
+
+package com.gps3d.client.worldmap;
+
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
+
+public class WorldMapAutoSave {
+
+    private static final long SAVE_INTERVAL = 5000;
+
+    private static long lastSave = 0;
+
+    private static boolean registered = false;
+
+    public static void register() {
+
+        if (registered) return;
+
+        registered = true;
+
+        WorldMapCache cache =
+            WorldMapCache.getInstance();
+
+        WorldMapRegionManager manager =
+            WorldMapRegionManager.getInstance();
+
+        ClientTickEvents.END_CLIENT_TICK.register(
+            client -> {
+
+                if (client.world == null) return;
+
+                long now = System.currentTimeMillis();
+
+                if (now - lastSave >= SAVE_INTERVAL) {
+
+                    cache.updateWorld();
+
+                    manager.flushLimited(1);
+
+                    lastSave = now;
+                }
+            }
+        );
+
+        ClientPlayConnectionEvents.JOIN.register(
+            (handler, sender, client) -> {
+
+                cache.updateWorld();
+
+                lastSave = System.currentTimeMillis();
+            }
+        );
+
+        ClientPlayConnectionEvents.DISCONNECT.register(
+            (handler, client) -> {
+
+                cache.clear();
+
+                lastSave = 0;
+            }
+        );
+
+        ClientLifecycleEvents.CLIENT_STOPPING.register(
+            client -> cache.save()
+        );
+    }
+}
+
+
+========================================
+C:\Users\Carlos A\Downloads\gps-3d-ia-template-1.21.1\src\client\java\com\gps3d\client\worldmap\WorldMapCache.java
+========================================
+
+
+package com.gps3d.client.worldmap;
+
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.world.ClientWorld;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Objects;
+import java.nio.file.Path;
+
+public class WorldMapCache {
+
+    private static final int MAX_BLOCKS = 500000;
+
+    private static final int MAX_UNKNOWN = 50000;
+
+    private static final long TTL = 10000;
+
+    private static final long UNKNOWN_TTL = 5000;
+
+    private static final int UNKNOWN_COLOR =
+        0xFF151A20;
+
+    private static final WorldMapCache INSTANCE =
+        new WorldMapCache();
+
+    private final WorldMapScanner scanner =
+        new WorldMapScanner();
+
+    private final WorldMapRegionManager regionManager =
+        WorldMapRegionManager.getInstance();
+
+    private ClientWorld activeWorld;
+
+    private Path activeDirectory;
+
+    private record TerrainCell(
+        int color,
+        int height,
+        long updatedAt
+    ) {}
+
+    private final Map<Long, TerrainCell> cache =
+        new LinkedHashMap<>(1024, 0.75f, true) {
+
+            @Override
+            protected boolean removeEldestEntry(
+                Map.Entry<Long, TerrainCell> eldest
+            ) {
+                return size() > MAX_BLOCKS;
+            }
+        };
+
+    private final Map<Long, Long> unknownCache =
+        new LinkedHashMap<>(1024, 0.75f, true) {
+
+            @Override
+            protected boolean removeEldestEntry(
+                Map.Entry<Long, Long> eldest
+            ) {
+                return size() > MAX_UNKNOWN;
+            }
+        };
+
+    public static WorldMapCache getInstance() {
+        return INSTANCE;
+    }
+
+    private long getKey(int x, int z) {
+
+        return ((long) x << 32)
+            | (z & 0xFFFFFFFFL);
+    }
+
+    public void updateWorld() {
+
+        ClientWorld world =
+            MinecraftClient.getInstance().world;
+
+        Path directory =
+            WorldMapIdentity.getStorageDirectory();
+
+        if (world != activeWorld ||
+            !Objects.equals(directory, activeDirectory)) {
+
+            cache.clear();
+            unknownCache.clear();
+
+            activeWorld = world;
+            activeDirectory = directory;
+        }
+
+        regionManager.updateWorld();
+    }
+
+    private TerrainCell getCell(int x, int z) {
+
+        if (MinecraftClient.getInstance().world
+            != activeWorld) {
+
+            updateWorld();
+        }
+
+        if (activeWorld == null) return null;
+
+        if (Math.abs((long) x) >= 30000000L ||
+            Math.abs((long) z) >= 30000000L) {
+
+            return null;
+        }
+
+        long key = getKey(x, z);
+
+        long now = System.currentTimeMillis();
+
+        TerrainCell cached = cache.get(key);
+
+        boolean loaded = activeWorld
+            .getChunkManager()
+            .isChunkLoaded(x >> 4, z >> 4);
+
+        if (cached != null) {
+
+            if (!loaded ||
+                now - cached.updatedAt() < TTL) {
+
+                return cached;
+            }
+        }
+
+        if (loaded) {
+
+            unknownCache.remove(key);
+
+            int height = scanner.getSurfaceY(x, z);
+
+            if (height != Integer.MIN_VALUE) {
+
+                int color =
+                    scanner.getTerrainColor(
+                        x, z, height
+                    );
+
+                TerrainCell cell = new TerrainCell(
+                    color, height, now
+                );
+
+                cache.put(key, cell);
+
+                if (activeDirectory != null) {
+
+                    regionManager.put(
+                        x, z, color, height
+                    );
+                }
+
+                return cell;
+            }
+        }
+
+        if (cached != null) return cached;
+
+        Long unknownSince = unknownCache.get(key);
+
+        if (!loaded && unknownSince != null) {
+
+            if (now - unknownSince < UNKNOWN_TTL) {
+                return null;
+            }
+
+            unknownCache.remove(key);
+        }
+
+        if (activeDirectory != null) {
+
+            WorldMapStorage.Cell stored =
+                regionManager.get(x, z);
+
+            if (stored != null) {
+
+                TerrainCell cell = new TerrainCell(
+                    stored.color(),
+                    stored.height(),
+                    0
+                );
+
+                cache.put(key, cell);
+
+                unknownCache.remove(key);
+
+                return cell;
+            }
+        }
+
+        if (!loaded) {
+            unknownCache.put(key, now);
+        }
+
+        return null;
+    }
+
+    public int getTerrainColor(int x, int z) {
+
+        TerrainCell cell = getCell(x, z);
+
+        return cell == null
+            ? UNKNOWN_COLOR
+            : cell.color();
+    }
+
+    public int getSurfaceY(int x, int z) {
+
+        TerrainCell cell = getCell(x, z);
+
+        return cell == null
+            ? Integer.MIN_VALUE
+            : cell.height();
+    }
+
+    public int getCachedBlocks() {
+        return cache.size();
+    }
+
+    public int getUnknownBlocks() {
+        return unknownCache.size();
+    }
+
+    public void save() {
+        regionManager.flush();
+    }
+
+    public void clear() {
+
+        save();
+
+        cache.clear();
+        unknownCache.clear();
+    }
+}
+
+
+========================================
+C:\Users\Carlos A\Downloads\gps-3d-ia-template-1.21.1\src\client\java\com\gps3d\client\worldmap\WorldMapExplorer.java
+========================================
+
+
+package com.gps3d.client.worldmap;
+
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.minecraft.client.world.ClientWorld;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+
+public class WorldMapExplorer {
+
+    private static final int RADIUS = 64;
+
+    private static final int BLOCKS_PER_TICK = 128;
+
+    private static final int RECENTER_DISTANCE = 16;
+
+    private static final long TIME_BUDGET =
+        2000000L;
+
+    private static final long SWEEP_INTERVAL =
+        10000000000L;
+
+    private static boolean registered = false;
+
+    private static ClientWorld activeWorld;
+
+    private static int centerX;
+    private static int centerZ;
+
+    private static int cursor = 0;
+
+    private static long nextSweep = 0;
+
+    private record Offset(int x, int z) {}
+
+    private static final List<Offset> OFFSETS =
+        createOffsets();
+
+    private static List<Offset> createOffsets() {
+
+        List<Offset> offsets = new ArrayList<>();
+
+        for (int x = -RADIUS; x <= RADIUS; x++) {
+
+            for (int z = -RADIUS; z <= RADIUS; z++) {
+
+                if (x * x + z * z <= RADIUS * RADIUS) {
+
+                    offsets.add(new Offset(x, z));
+                }
+            }
+        }
+
+        offsets.sort(
+            Comparator.comparingInt(
+                offset ->
+                    offset.x() * offset.x() +
+                    offset.z() * offset.z()
+            )
+        );
+
+        return List.copyOf(offsets);
+    }
+
+    private static void restart(
+        int playerX,
+        int playerZ
+    ) {
+
+        centerX = playerX;
+        centerZ = playerZ;
+
+        cursor = 0;
+        nextSweep = 0;
+    }
+
+    public static void register() {
+
+        if (registered) return;
+
+        registered = true;
+
+        WorldMapCache cache =
+            WorldMapCache.getInstance();
+
+        ClientTickEvents.END_CLIENT_TICK.register(
+            client -> {
+
+                if (client.world == null ||
+                    client.player == null) {
+
+                    activeWorld = null;
+                    cursor = 0;
+                    nextSweep = 0;
+
+                    return;
+                }
+
+                int playerX =
+                    client.player.getBlockX();
+
+                int playerZ =
+                    client.player.getBlockZ();
+
+                if (activeWorld != client.world) {
+
+                    activeWorld = client.world;
+
+                    cache.updateWorld();
+
+                    restart(playerX, playerZ);
+                }
+
+                if (Math.abs(playerX - centerX)
+                        >= RECENTER_DISTANCE ||
+                    Math.abs(playerZ - centerZ)
+                        >= RECENTER_DISTANCE) {
+
+                    restart(playerX, playerZ);
+                }
+
+                long now = System.nanoTime();
+
+                if (cursor >= OFFSETS.size()) {
+
+                    if (now < nextSweep) {
+                        return;
+                    }
+
+                    restart(playerX, playerZ);
+                }
+
+                long deadline = now + TIME_BUDGET;
+
+                int processed = 0;
+
+                while (
+                    cursor < OFFSETS.size() &&
+                    processed < BLOCKS_PER_TICK &&
+                    System.nanoTime() < deadline
+                ) {
+
+                    Offset offset =
+                        OFFSETS.get(cursor++);
+
+                    processed++;
+
+                    int x = centerX + offset.x();
+                    int z = centerZ + offset.z();
+
+                    if (Math.abs((long) x)
+                            >= 30000000L ||
+                        Math.abs((long) z)
+                            >= 30000000L) {
+
+                        continue;
+                    }
+
+                    if (!client.world
+                        .getChunkManager()
+                        .isChunkLoaded(
+                            x >> 4, z >> 4
+                        )) {
+
+                        continue;
+                    }
+
+                    cache.getTerrainColor(x, z);
+                }
+
+                if (cursor >= OFFSETS.size()) {
+
+                    nextSweep =
+                        System.nanoTime() +
+                        SWEEP_INTERVAL;
+                }
+            }
+        );
+    }
+}
+
+
+========================================
+C:\Users\Carlos A\Downloads\gps-3d-ia-template-1.21.1\src\client\java\com\gps3d\client\worldmap\WorldMapIdentity.java
+========================================
+
+
+package com.gps3d.client.worldmap;
+
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.world.ClientWorld;
+import net.minecraft.util.WorldSavePath;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.util.HexFormat;
+
+public class WorldMapIdentity {
+
+    private static ClientWorld cachedWorld;
+
+    private static String cachedWorldId;
+
+    private static Path cachedDirectory;
+
+    private static void updateIdentity() {
+
+        MinecraftClient client =
+            MinecraftClient.getInstance();
+
+        ClientWorld world = client.world;
+
+        if (world == null) {
+
+            cachedWorld = null;
+            cachedWorldId = null;
+            cachedDirectory = null;
+
+            return;
+        }
+
+        if (world == cachedWorld &&
+            cachedWorldId != null) {
+
+            return;
+        }
+
+        cachedWorld = world;
+        cachedWorldId = null;
+        cachedDirectory = null;
+
+        String source;
+
+        if (client.getServer() != null) {
+
+            source = "singleplayer:" +
+                client.getServer()
+                    .getSavePath(WorldSavePath.ROOT)
+                    .toAbsolutePath()
+                    .normalize();
+
+        } else if (
+            client.getCurrentServerEntry() != null
+        ) {
+
+            source = "multiplayer:" +
+                client.getCurrentServerEntry().address;
+
+        } else {
+            return;
+        }
+
+        String dimension = world
+            .getRegistryKey()
+            .getValue()
+            .toString();
+
+        cachedWorldId =
+            hash(source + "|" + dimension);
+
+        cachedDirectory = client.runDirectory
+            .toPath()
+            .resolve("gps3d")
+            .resolve("worldmaps")
+            .resolve(cachedWorldId);
+    }
+
+    public static String getWorldId() {
+
+        updateIdentity();
+
+        return cachedWorldId;
+    }
+
+    public static Path getStorageDirectory() {
+
+        updateIdentity();
+
+        return cachedDirectory;
+    }
+
+    private static String hash(String value) {
+
+        try {
+
+            MessageDigest digest =
+                MessageDigest.getInstance("SHA-256");
+
+            byte[] bytes = digest.digest(
+                value.getBytes(
+                    StandardCharsets.UTF_8
+                )
+            );
+
+            return HexFormat.of().formatHex(bytes);
+
+        } catch (Exception e) {
+
+            throw new IllegalStateException(
+                "Error identificando el mundo", e
+            );
+        }
+    }
+}
+
+
+========================================
+C:\Users\Carlos A\Downloads\gps-3d-ia-template-1.21.1\src\client\java\com\gps3d\client\worldmap\WorldMapRegionManager.java
+========================================
+
+
+package com.gps3d.client.worldmap;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.*;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+public class WorldMapRegionManager {
+
+    private static final Logger LOGGER =
+        LoggerFactory.getLogger("GPS3D-Map");
+
+    private static final int MAX_REGIONS = 16;
+
+    private static final int MAX_FAILED_REGIONS = 256;
+
+    private static final long RETRY_INTERVAL = 30000;
+
+    private static final WorldMapRegionManager INSTANCE =
+        new WorldMapRegionManager();
+
+    private record Region(int x, int z) {}
+
+    private final Map<Region,
+        Map<Long, WorldMapStorage.Cell>> regions =
+            new LinkedHashMap<>(16, 0.75f, true);
+
+    private final Set<Region> dirty =
+        new LinkedHashSet<>();
+
+    private final Map<Region, Long> failedRegions =
+        new LinkedHashMap<>(16, 0.75f, true) {
+
+            @Override
+            protected boolean removeEldestEntry(
+                Map.Entry<Region, Long> eldest
+            ) {
+                return size() > MAX_FAILED_REGIONS;
+            }
+        };
+
+    private Path activeDirectory;
+
+    private WorldMapStorage storage;
+
+    public static WorldMapRegionManager getInstance() {
+        return INSTANCE;
+    }
+
+    public void updateWorld() {
+
+        Path directory =
+            WorldMapIdentity.getStorageDirectory();
+
+        if (Objects.equals(
+            directory, activeDirectory
+        )) {
+            return;
+        }
+
+        flush();
+
+        if (!dirty.isEmpty()) {
+            return;
+        }
+
+        regions.clear();
+        failedRegions.clear();
+
+        activeDirectory = directory;
+
+        storage = directory == null
+            ? null
+            : new WorldMapStorage(directory);
+    }
+
+    private boolean isStorageReady() {
+
+        return storage != null &&
+            Objects.equals(
+                activeDirectory,
+                WorldMapIdentity.getStorageDirectory()
+            );
+    }
+
+    private Region getRegion(int x, int z) {
+
+        return new Region(
+            Math.floorDiv(x, 256),
+            Math.floorDiv(z, 256)
+        );
+    }
+
+    private Map<Long, WorldMapStorage.Cell>
+        loadRegion(Region region) {
+
+        if (!isStorageReady()) return null;
+
+        var cells = regions.get(region);
+
+        if (cells != null) return cells;
+
+        long now = System.currentTimeMillis();
+
+        Long failedAt = failedRegions.get(region);
+
+        if (failedAt != null &&
+            now - failedAt < RETRY_INTERVAL) {
+
+            return null;
+        }
+
+        if (!makeSpace()) {
+            return null;
+        }
+
+        try {
+
+            cells = storage.loadRegion(
+                region.x(), region.z()
+            );
+
+            regions.put(region, cells);
+
+            failedRegions.remove(region);
+
+            return cells;
+
+        } catch (IOException e) {
+
+            failedRegions.put(region, now);
+
+            LOGGER.warn(
+                "No se pudo cargar la region {}",
+                region, e
+            );
+
+            return null;
+        }
+    }
+
+    public WorldMapStorage.Cell get(
+        int x, int z
+    ) {
+
+        var cells = loadRegion(getRegion(x, z));
+
+        if (cells == null) return null;
+
+        return cells.get(storage.getKey(x, z));
+    }
+
+    public void put(
+        int x, int z,
+        int color, int height
+    ) {
+
+        Region region = getRegion(x, z);
+
+        var cells = loadRegion(region);
+
+        if (cells == null) return;
+
+        long key = storage.getKey(x, z);
+
+        var previous = cells.get(key);
+
+        if (previous != null &&
+            previous.color() == color &&
+            previous.height() == height) {
+
+            return;
+        }
+
+        cells.put(
+            key,
+            new WorldMapStorage.Cell(color, height)
+        );
+
+        dirty.add(region);
+    }
+
+    private boolean save(Region region) {
+
+        if (storage == null) return false;
+
+        if (!dirty.contains(region)) return true;
+
+        var cells = regions.get(region);
+
+        if (cells == null) return false;
+
+        try {
+
+            storage.saveRegion(
+                region.x(),
+                region.z(),
+                cells
+            );
+
+            dirty.remove(region);
+
+            return true;
+
+        } catch (IOException e) {
+
+            LOGGER.error(
+                "Error guardando region {}",
+                region, e
+            );
+
+            return false;
+        }
+    }
+
+    public void flush() {
+
+        for (Region region :
+            new ArrayList<>(dirty)) {
+
+            save(region);
+        }
+    }
+
+    public void flushLimited(int maxRegions) {
+
+        if (maxRegions <= 0) return;
+
+        int attempts = 0;
+
+        for (Region region :
+            new ArrayList<>(dirty)) {
+
+            if (attempts >= maxRegions) break;
+
+            attempts++;
+
+            if (!save(region)) {
+
+                dirty.remove(region);
+                dirty.add(region);
+            }
+        }
+    }
+
+    private boolean makeSpace() {
+
+        if (regions.size() < MAX_REGIONS) {
+            return true;
+        }
+
+        Region removable = null;
+
+        for (Region region : regions.keySet()) {
+
+            if (!dirty.contains(region)) {
+
+                removable = region;
+
+                break;
+            }
+        }
+
+        if (removable != null) {
+
+            regions.remove(removable);
+
+            return true;
+        }
+
+        Region oldest =
+            regions.keySet().iterator().next();
+
+        if (!save(oldest)) {
+            return false;
+        }
+
+        regions.remove(oldest);
+
+        return true;
+    }
+
+    public int getLoadedRegions() {
+        return regions.size();
+    }
+
+    public int getPendingRegions() {
+        return dirty.size();
+    }
+
+    public int getFailedRegions() {
+        return failedRegions.size();
+    }
+}
+
+
+========================================
+C:\Users\Carlos A\Downloads\gps-3d-ia-template-1.21.1\src\client\java\com\gps3d\client\worldmap\WorldMapScanner.java
+========================================
+
+
+package com.gps3d.client.worldmap;
+
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.world.ClientWorld;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.world.Heightmap;
+
+public class WorldMapScanner {
+
+    private static final int UNKNOWN_COLOR =
+        0xFF151A20;
+
+    public int getSurfaceY(int x, int z) {
+
+        ClientWorld world =
+            MinecraftClient.getInstance().world;
+
+        if (world == null) {
+            return Integer.MIN_VALUE;
+        }
+
+        if (!world.getChunkManager()
+            .isChunkLoaded(x >> 4, z >> 4)) {
+
+            return Integer.MIN_VALUE;
+        }
+
+        int height = world.getTopY(
+    Heightmap.Type.WORLD_SURFACE,
+    x, z
+) - 1;
+
+if (height < world.getBottomY() ||
+    height >= world.getTopY()) {
+
+    return Integer.MIN_VALUE;
+}
+
+return height;
+    }
+
+    public int getTerrainColor(int x, int z) {
+
+        int y = getSurfaceY(x, z);
+
+        return getTerrainColor(x, z, y);
+    }
+
+    public int getTerrainColor(
+        int x, int z, int y
+    ) {
+
+        ClientWorld world =
+            MinecraftClient.getInstance().world;
+
+        if (world == null ||
+            y == Integer.MIN_VALUE ||
+            y < world.getBottomY() ||
+            y >= world.getTopY()) {
+
+            return UNKNOWN_COLOR;
+        }
+
+        if (!world.getChunkManager()
+            .isChunkLoaded(x >> 4, z >> 4)) {
+
+            return UNKNOWN_COLOR;
+        }
+
+        BlockPos pos = new BlockPos(x, y, z);
+
+        int color = world.getBlockState(pos)
+            .getMapColor(world, pos).color;
+
+        return 0xFF000000 | color;
+    }
+}
+
+
+========================================
+C:\Users\Carlos A\Downloads\gps-3d-ia-template-1.21.1\src\client\java\com\gps3d\client\worldmap\WorldMapStorage.java
+========================================
+
+
+package com.gps3d.client.worldmap;
+
+import java.io.*;
+import java.nio.file.*;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.zip.GZIPInputStream;
+import java.util.zip.GZIPOutputStream;
+
+public class WorldMapStorage {
+
+    private static final int VERSION = 1;
+    private static final int MAGIC = 0x47505333;
+    private static final int MAX_CELLS = 65536;
+
+    private final Path directory;
+
+    public record Cell(int color, int height) {}
+
+    public WorldMapStorage(Path directory) {
+        this.directory = directory;
+    }
+
+    public long getKey(int x, int z) {
+        return ((long) x << 32)
+            | (z & 0xFFFFFFFFL);
+    }
+
+    private Path getRegionFile(int rx, int rz) {
+        return directory.resolve(
+            "r." + rx + "." + rz + ".gps"
+        );
+    }
+
+    public Map<Long, Cell> loadRegion(
+        int rx, int rz
+    ) throws IOException {
+
+        Map<Long, Cell> cells = new HashMap<>();
+
+        Path file = getRegionFile(rx, rz);
+
+        if (!Files.exists(file)) {
+            return cells;
+        }
+
+        try (DataInputStream input =
+            new DataInputStream(
+                new BufferedInputStream(
+                    new GZIPInputStream(
+                        Files.newInputStream(file)
+                    )
+                )
+            )) {
+
+            if (input.readInt() != MAGIC) {
+                throw new IOException(
+                    "Archivo GPS invalido"
+                );
+            }
+
+            if (input.readInt() != VERSION) {
+                throw new IOException(
+                    "Version incompatible"
+                );
+            }
+
+            int count = input.readInt();
+
+            if (count < 0 || count > MAX_CELLS) {
+                throw new IOException(
+                    "Region GPS invalida"
+                );
+            }
+
+            for (int i = 0; i < count; i++) {
+
+                long key = input.readLong();
+                int color = input.readInt();
+                int height = input.readInt();
+
+                cells.put(
+                    key, new Cell(color, height)
+                );
+            }
+        }
+
+        return cells;
+    }
+
+    public void saveRegion(
+        int rx,
+        int rz,
+        Map<Long, Cell> cells
+    ) throws IOException {
+
+        if (cells.size() > MAX_CELLS) {
+            throw new IOException(
+                "Region demasiado grande"
+            );
+        }
+
+        Files.createDirectories(directory);
+
+        Path file = getRegionFile(rx, rz);
+
+        Path temporary = Files.createTempFile(
+            directory, "region-", ".tmp"
+        );
+
+        try {
+
+            try (DataOutputStream output =
+                new DataOutputStream(
+                    new BufferedOutputStream(
+                        new GZIPOutputStream(
+                            Files.newOutputStream(
+                                temporary
+                            )
+                        )
+                    )
+                )) {
+
+                output.writeInt(MAGIC);
+                output.writeInt(VERSION);
+                output.writeInt(cells.size());
+
+                for (var entry : cells.entrySet()) {
+
+                    output.writeLong(entry.getKey());
+
+                    output.writeInt(
+                        entry.getValue().color()
+                    );
+
+                    output.writeInt(
+                        entry.getValue().height()
+                    );
+                }
+            }
+
+            try {
+                Files.move(
+                    temporary,
+                    file,
+                    StandardCopyOption.REPLACE_EXISTING,
+                    StandardCopyOption.ATOMIC_MOVE
+                );
+            } catch (
+                AtomicMoveNotSupportedException e
+            ) {
+                Files.move(
+                    temporary,
+                    file,
+                    StandardCopyOption.REPLACE_EXISTING
+                );
+            }
+
+        } finally {
+            Files.deleteIfExists(temporary);
+        }
+    }
+
+    public int getRegionCoordinate(int coordinate) {
+        return Math.floorDiv(coordinate, 256);
+    }
+}
+
+
+========================================
+C:\Users\Carlos A\Downloads\gps-3d-ia-template-1.21.1\src\client\resources\gps3d.client.mixins.json
+========================================
+
+{
+	"required": true,
+	"package": "com.gps3d.client.mixin",
+	"compatibilityLevel": "JAVA_21",
+	"client": [
+		"ExampleClientMixin"
+	],
+	"injectors": {
+		"defaultRequire": 1
+	},
+	"overwrites": {
+		"requireAnnotations": true
+	}
+}
+
+========================================
+C:\Users\Carlos A\Downloads\gps-3d-ia-template-1.21.1\src\main\java\com\gps3d\GPS3DIA.java
+========================================
+
+package com.gps3d;
+
+import net.fabricmc.api.ModInitializer;
+
+import net.minecraft.util.Identifier;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+public class GPS3DIA implements ModInitializer {
+	public static final String MOD_ID = "gps3d";
+
+	// This logger is used to write text to the console and the log file.
+	// It is considered best practice to use your mod id as the logger's name.
+	// That way, it's clear which mod wrote info, warnings, and errors.
+	public static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
+
+	@Override
+	public void onInitialize() {
+		// This code runs as soon as Minecraft is in a mod-load-ready state.
+		// However, some things (like resources) may still be uninitialized.
+		// Proceed with mild caution.
+
+		LOGGER.info("Hello Fabric world!");
+	}
+
+	public static Identifier id(String path) {
+		return Identifier.of(MOD_ID, path);
+	}
+}
+
+
+========================================
+C:\Users\Carlos A\Downloads\gps-3d-ia-template-1.21.1\src\main\java\com\gps3d\mixin\ExampleMixin.java
+========================================
+
+package com.gps3d.mixin;
+
+import net.minecraft.server.MinecraftServer;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+
+@Mixin(MinecraftServer.class)
+public class ExampleMixin {
+	@Inject(at = @At("HEAD"), method = "loadWorld")
+	private void init(CallbackInfo info) {
+		// This code is injected into the start of MinecraftServer.loadWorld()V
+	}
+}
+
+========================================
+C:\Users\Carlos A\Downloads\gps-3d-ia-template-1.21.1\src\main\resources\fabric.mod.json
+========================================
+
+{
+	"schemaVersion": 1,
+	"id": "gps3d",
+	"version": "${version}",
+	"name": "GPS 3D IA",
+	"description": "This is an example description! Tell everyone what your mod is about!",
+	"authors": [
+		"Me!"
+	],
+	"contact": {
+		"homepage": "https://fabricmc.net/",
+		"sources": "https://github.com/FabricMC/fabric-example-mod"
+	},
+	"license": "CC0-1.0",
+	"icon": "assets/gps3d/icon.png",
+	"environment": "*",
+	"entrypoints": {
+		"main": [
+			"com.gps3d.GPS3DIA"
+		],
+		"client": [
+			"com.gps3d.client.GPS3DIAClient"
+		]
+	},
+	"mixins": [
+		"gps3d.mixins.json",
+		{
+			"config": "gps3d.client.mixins.json",
+			"environment": "client"
+		}
+	],
+	"depends": {
+		"fabricloader": ">=0.20.1",
+		"minecraft": "~1.21.1",
+		"java": ">=21",
+		"fabric-api": "*"
+	}
+}
+
+========================================
+C:\Users\Carlos A\Downloads\gps-3d-ia-template-1.21.1\src\main\resources\gps3d.mixins.json
+========================================
+
+{
+	"required": true,
+	"package": "com.gps3d.mixin",
+	"compatibilityLevel": "JAVA_21",
+	"mixins": [
+		"ExampleMixin"
+	],
+	"injectors": {
+		"defaultRequire": 1
+	},
+	"overwrites": {
+		"requireAnnotations": true
+	}
+}
+
+=== build.gradle ===
+plugins {
+	id 'net.fabricmc.fabric-loom-remap' version "${loom_version}"
+	id 'maven-publish'
+}
+
+repositories {
+	// Add repositories to retrieve artifacts from in here.
+	// You should only use this when depending on other mods because
+	// Loom adds the essential maven repositories to download Minecraft and libraries from automatically.
+	// See https://docs.gradle.org/current/userguide/declaring_repositories.html
+	// for more information about repositories.
+}
+
+loom {
+	splitEnvironmentSourceSets()
+
+	mods {
+		"gps3d" {
+			sourceSet sourceSets.main
+			sourceSet sourceSets.client
+		}
+	}
+}
+
+dependencies {
+	// To change the versions see the gradle.properties file
+	minecraft "com.mojang:minecraft:${project.minecraft_version}"
+	mappings "net.fabricmc:yarn:${project.yarn_mappings}:v2"
+	modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
+
+	// Fabric API. This is technically optional, but you probably want it anyway.
+	modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+}
+
+processResources {
+	def version = project.version
+	inputs.property "version", version
+
+	filesMatching("fabric.mod.json") {
+		expand "version": version
+	}
+}
+
+tasks.withType(JavaCompile).configureEach {
+	it.options.release = 21
+}
+
+java {
+	// Loom will automatically attach sourcesJar to a RemapSourcesJar task and to the "build" task
+	// if it is present.
+	// If you remove this line, sources will not be generated.
+	withSourcesJar()
+
+	sourceCompatibility = JavaVersion.VERSION_21
+	targetCompatibility = JavaVersion.VERSION_21
+}
+
+jar {
+	def projectName = project.name
+	inputs.property "projectName", projectName
+
+	from("LICENSE") {
+		rename { "${it}_$projectName"}
+	}
+}
+
+// configure the maven publication
+publishing {
+	publications {
+		create("mavenJava", MavenPublication) {
+			from components.java
+		}
+	}
+
+	// See https://docs.gradle.org/current/userguide/publishing_maven.html for information on how to set up publishing.
+	repositories {
+		// Add repositories to publish to here.
+		// Notice: This block does NOT have the same function as the block in the top level.
+		// The repositories here will be used for publishing your artifact, not for
+		// retrieving dependencies.
+	}
+}
+
+
+=== gradle.properties ===
+# Done to increase the memory available to gradle.
+org.gradle.jvmargs=-Xmx1G
+org.gradle.parallel=true
+org.gradle.configuration-cache=true
+
+# Fabric Properties
+# check these on https://fabricmc.net/develop
+minecraft_version=1.21.1
+yarn_mappings=1.21.1+build.3
+loader_version=0.20.1
+loom_version=1.19-SNAPSHOT
+
+# Mod Properties
+version=1.0.0
+group=com.gps3d
+
+# Dependencies
+fabric_api_version=0.116.18+1.21.1
+
+
+=== settings.gradle ===
+pluginManagement {
+	repositories {
+		maven {
+			name = 'Fabric'
+			url = 'https://maven.fabricmc.net/'
+		}
+		mavenCentral()
+		gradlePluginPortal()
+	}
+}
+
+// Should match your modid
+rootProject.name = 'gps3d'
+
